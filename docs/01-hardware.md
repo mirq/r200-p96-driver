@@ -185,3 +185,18 @@ Installer: `Execute Install TARGET=RAM:t/inst/` from the unpacked zip, run
 twice: versions 4.7 / 7.604 / 1.0 installed, the second run keeps
 `.previous` copies of all three. The real install into `SYS:` is left to the
 user.
+
+## VGA photo matrix (Gate 3, complete 2026-11-21)
+
+`egmode` bars + grey steps, photographed, measured refresh:
+
+| | 8-bit | 16-bit | 32-bit |
+|---|---|---|---|
+| 640x480 | 59.98 Hz | 59.98 Hz | 59.98 Hz |
+| 800x600 | 60.37 Hz | 60.33 Hz | 60.33 Hz |
+| 1024x768 | Workbench | 60.0x Hz | 60.09 Hz |
+| 1280x1024 | 60.07 Hz | 60.03 Hz | 60.0x Hz |
+
+All pictures right. egmode draws at VRAM offset 0, where Picasso96 keeps the
+front screen: run it without a Workbench, or the Workbench title-bar clock
+redraws into the test picture (a strip at the top).
