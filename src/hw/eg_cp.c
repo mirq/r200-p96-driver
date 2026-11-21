@@ -313,8 +313,14 @@ BOOL eg_cp_wait(struct EgCp *cp, ULONG seq)
 
     for (;;) {
         ULONG r;
-        if (eg_cp_fence_done(cp, seq))
+        if (eg_cp_fence_done(cp, seq)) {
+            /* the CPU is about to read what the engine wrote: drop stale
+             * lines from the host data path (HDP_FLUSH_INVALIDATE_CACHE is
+             * set in eg_gpu_init, so the flush also invalidates) */
+            eg_fast_wr32(cp->Hw, HDP_MEM_FLUSH, 1);
+            (void)eg_fast_rd32(cp->Hw, HDP_MEM_FLUSH);
             return TRUE;
+        }
         if (cp->Dead)
             return FALSE;
         r = ReadPtr(cp);

@@ -561,10 +561,20 @@ static BOOL RefCompare(struct RastPort *rtg, struct RastPort *ref,
             }
             ++total;
             if (actual != expected) {
-                if (bad < 4)
-                    printf("  %s (%u,%u): planar pen %ld expected %08lx got %08lx\n",
+                if (bad < 4) {
+                    ULONG again, direct = 0;
+                    UBYTE *m = (UBYTE *)p96GetBitMapAttr(rtg->BitMap, P96BMA_MEMORY);
+                    ULONG bpr = p96GetBitMapAttr(rtg->BitMap, P96BMA_BYTESPERROW);
+                    Delay(2);
+                    again = p96ReadPixel(rtg, x, (UWORD)(y + REF_DY));
+                    if (format == RGBFB_CLUT && m)
+                        direct = ((volatile UBYTE *)m)[(ULONG)(y + REF_DY) * bpr + x];
+                    printf("  %s (%u,%u): planar pen %ld expected %08lx got %08lx "
+                           "(again %08lx, memory %02lx)\n",
                            name, (unsigned)x, (unsigned)y, (long)pv,
-                           (unsigned long)expected, (unsigned long)actual);
+                           (unsigned long)expected, (unsigned long)actual,
+                           (unsigned long)again, (unsigned long)direct);
+                }
                 ++bad;
             }
         }

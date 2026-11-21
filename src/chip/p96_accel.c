@@ -95,6 +95,7 @@ void EgIdle(struct EgBoard *board)
                 break;
             eg_delay(&board->Hw, 100);
         }
+        eg_hdp_flush(&board->Hw);
     }
 }
 
@@ -119,7 +120,7 @@ static void ASM EgFillRect(__REGA0(struct BoardInfo *bi),
             eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC)) {
             board->AccelPending = 1;
             board->HwFills++;
-            if (board->InSoftware)
+            if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
             return;
@@ -145,7 +146,7 @@ static void ASM EgInvertRect(__REGA0(struct BoardInfo *bi),
             eg_draw_fill(&board->Draw, &s, x, y, w, h, 0, 0x55)) {
             board->AccelPending = 1;
             board->HwFills++;
-            if (board->InSoftware)
+            if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
             return;
@@ -170,7 +171,7 @@ static void ASM EgBlitRect(__REGA0(struct BoardInfo *bi),
             eg_draw_copy(&board->Draw, &s, sx, sy, &s, dx, dy, w, h, 0xCC)) {
             board->AccelPending = 1;
             board->HwBlits++;
-            if (board->InSoftware)
+            if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
             return;
@@ -201,7 +202,7 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
                          eg_minterm_rop3(opCode))) {
             board->AccelPending = 1;
             board->HwBlits++;
-            if (board->InSoftware)
+            if (board->InSoftware || board->Opt.Sync)
                 EgIdle(board);
             Give(bi, board);
             return;

@@ -45,7 +45,8 @@ struct EgOptions {
     ULONG VramLimit;     /* VRAMSIZE=<MB> for P96 */
     ULONG Reserve3D;     /* RESERVEVRAM=<MB> kept from P96 for 3D */
     UWORD SmallFill;     /* SMALLFILL=<pixels>: smaller fills in software */
-    UWORD Pad;
+    UBYTE Sync;          /* SYNC=YES: every engine operation completes before returning */
+    UBYTE Pad;
 };
 
 /* Per-board state; bi->ChipData[0] holds the pointer (P96 callbacks get no
