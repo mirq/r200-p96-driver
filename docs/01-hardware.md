@@ -128,3 +128,17 @@ glyph mask uploaded (CPU writes through the same 6 MB/s window) plus two
 operations of ~86 us each (background fill, masked blend), about the same.
 Worth revisiting only if the per-operation cost drops (e.g. batching several
 operations per kick).
+
+## Stale reads after engine writes (2026-11-21)
+
+8-bit p96screen reference tests occasionally (2-3 runs in 10) read one pixel
+with its previous value (always at x >= 256, background or foreground
+missing), at any timing: making every engine operation synchronous
+(`SYNC=YES`) did not remove it, nor did reading other VRAM before the
+comparison (bridge read-ahead). Flushing the GPU's host data path after
+every fence (`HDP_MEM_COHERENCY_FLUSH_CNTL`; `HDP_FLUSH_INVALIDATE_CACHE` is
+set, so it also invalidates its read cache) brought it to 1 failure in ~52
+runs, that one the first run after a boot. 16 and 32-bit never showed it.
+Rule for 3D clients: after waiting for a fence, the driver has flushed the
+HDP; anything else that reads engine output with the CPU must write
+`HDP_MEM_COHERENCY_FLUSH_CNTL` first.
