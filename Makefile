@@ -43,7 +43,7 @@ HW_SOURCES := \
 	src/hw/eg_draw.c \
 	src/hw/eg_cursor.c
 # (files not written yet are skipped while the phases progress)
-HW_SOURCES := $(filter $(wildcard src/hw/*.c src/hw/atom/*.c),$(HW_SOURCES))
+HW_SOURCES := $(filter $(wildcard src/hw/*.c src/hw/atom/*.c) src/hw/eg_ucode.c,$(HW_SOURCES))
 HW_AMIGA_SOURCES := $(HW_SOURCES) src/hw/eg_cfg_prm.c
 
 # startup.c and library.c must stay first: the ROMTag has to live in the
@@ -130,8 +130,15 @@ tools: $(TOOL_BINARIES) $(P96_TOOL_BINARIES)
 
 # generated data: microcode (big-endian words, from linux-firmware) and
 # shader blobs (little-endian GPU words, built on the host)
+# AMD's licence allows binary redistribution only: the C table is generated
+# here from linux-firmware and never committed (.gitignore).
+FIRMWARE ?= /lib/firmware/radeon
 src/hw/eg_ucode.c: tools/mkucode.py
-	$(PYTHON) tools/mkucode.py ref/firmware $@
+	@mkdir -p build/firmware
+	for f in CEDAR_pfp CEDAR_me; do \
+		if [ -f $(FIRMWARE)/$$f.bin ]; then cp $(FIRMWARE)/$$f.bin build/firmware/; \
+		else zstd -qdcf $(FIRMWARE)/$$f.bin.zst > build/firmware/$$f.bin; fi; done
+	$(PYTHON) tools/mkucode.py build/firmware $@
 
 $(BUILD)/tools/egprobe: tools/egprobe.c
 	@mkdir -p $(dir $@)

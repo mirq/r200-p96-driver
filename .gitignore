@@ -9,3 +9,4 @@ __pycache__/
 # images are not part of this project; see docs/01-hardware.md)
 ref/
 roms/
+src/hw/eg_ucode.c
