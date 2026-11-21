@@ -32,6 +32,9 @@ Rules for anyone (human or agent) changing this repository.
 - `src/hw/atom/`: the Linux AtomBIOS interpreter (MIT), unchanged in logic;
   kernel APIs come from `atom_compat.h`. `make test` and `egpost DRYRUN` must
   print the same access count and CRC.
+- `src/hw/xati/`: xf86-video-ati's Evergreen state code and shaders (MIT),
+  built against `xati_compat.h` (batch macros write into our ring, addresses
+  are absolute). Keep changes to the copied files minimal and marked.
 - `src/chip/`: `Evergreen.chip`, loaded by `Prometheus.card`.
 - `tools/`: CLI bring-up tools. Prove hardware behaviour in a tool before the
   chip uses it: tools can be debugged and need no reboot.

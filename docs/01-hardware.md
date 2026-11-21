@@ -121,3 +121,10 @@ state (vertex resource, draw packet, vertices) goes over a 6 MB/s bus.
 - Early DMA arena: `egdma` before the monitor loads gets CPU `0x4FE00000`
   (top 2 MB of the window), the monitor load keeps it, Picasso96 tests pass
   with it in place.
+
+Text (BlitTemplate) stays in rtg.library's software routine on purpose: an
+8-character call costs ~240 us in software; on the engine it would need the
+glyph mask uploaded (CPU writes through the same 6 MB/s window) plus two
+operations of ~86 us each (background fill, masked blend), about the same.
+Worth revisiting only if the per-operation cost drops (e.g. batching several
+operations per kick).
