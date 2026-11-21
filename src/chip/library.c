@@ -25,7 +25,7 @@ static struct EgChipBase *LibInit(__REGD0(struct EgChipBase *base),
                                   __REGA6(struct ExecBase *sysBase));
 
 /* LVO -30 InitChip, -36 InitEvergreenChipFeatures, -42 EgEarlyInit (called
- * by Prometheus.card 7.604+) */
+ * by Prometheus.card 7.604+); -48..-78 the 3D API (include/evergreen3d.h) */
 static APTR FunctionTable[] USED = {
     (APTR)LibOpen,
     (APTR)LibClose,
@@ -34,6 +34,12 @@ static APTR FunctionTable[] USED = {
     (APTR)InitChip,
     (APTR)InitEvergreenChipFeatures,
     (APTR)EgEarlyInit,
+    (APTR)Eg3DGetInfo,
+    (APTR)Eg3DLock,
+    (APTR)Eg3DUnlock,
+    (APTR)Eg3DSubmit,
+    (APTR)Eg3DWait,
+    (APTR)Eg3DDone,
     (APTR)-1
 };
 

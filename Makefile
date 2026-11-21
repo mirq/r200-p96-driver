@@ -57,10 +57,11 @@ CHIP_SOURCES := \
 	src/chip/p96_mode.c \
 	src/chip/p96_accel.c \
 	src/chip/p96_cursor.c \
+	src/chip/eg3d.c \
 	src/chip/debug.c \
 	src/chip/runtime_shim.c
 
-TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egdma egrom egpost egmode egcp eg2d egstate)
+TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egdma egrom egpost egmode egcp eg2d eg3ddemo egstate)
 P96_TOOLS := p96screen rtgpresent wbmode
 P96_TOOL_BINARIES := $(addprefix $(BUILD)/tools/,$(P96_TOOLS))
 ICON_TOOLTYPES := BOARDTYPE=Prometheus
@@ -83,14 +84,14 @@ ATOM_WARN := -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-unused-variable 
 	-Wno-unused-but-set-variable -Wno-missing-field-initializers
 PROM_INC := -IPrometheus/PromLib -I$(CARD_DIR)
 
-CHIP_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Isrc/chip -I$(P96_INC) $(PROM_INC)
+CHIP_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Isrc/chip -Iinclude -I$(P96_INC) $(PROM_INC)
 CHIP_CFLAGS := -std=gnu99 -O2 -m68020-60 -mregparm=4 -msmall-code \
 	-noixemul -ffreestanding -fno-builtin
 CHIP_LDFLAGS := -m68020-60 -mregparm=4 -msmall-code -noixemul -ramiga-lib \
 	-nostartfiles -nodefaultlibs
 CHIP_LDLIBS := -lamiga -lgcc
 
-TOOL_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Itools -I$(P96_INC) $(PROM_INC)
+TOOL_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Itools -Iinclude -I$(P96_INC) $(PROM_INC)
 TOOL_CFLAGS := -std=gnu99 -O2 -m68020-60 -noixemul
 TOOL_LDLIBS := -lamiga
 

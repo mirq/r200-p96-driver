@@ -88,3 +88,36 @@ gradients: use stepped patterns for photo checks.
 DVI/HDMI: transmitters initialised (UNIPHYTransmitterControl INIT) without
 errors; nothing attached, so HPD senses no and DDC gets no answer. Picture
 test pending a DVI display.
+
+## Command processor (egcp, 2026-11-21)
+
+Ring test, IB test, EOP fence, 20000 packets with 315 fences through the
+wrapping 64 KB ring in 167 ms. GPU init: no disabled render backends, SIMD
+disable mask `0xfffc` (2 SIMDs).
+
+## Picasso96 (2026-11-21)
+
+`Prometheus.card` 7.604 + `Evergreen.chip` loaded through `eg-load` after a
+cold boot: POST, VGA picked by DDC, 640x480 startup bars, acceleration and
+hardware cursor on, 250 MB for Picasso96.
+
+| Depth | p96screen checks | fill256 | copy256 | complete4096 | scatterfill4096 |
+|---|---|---|---|---|---|
+| 8-bit | 222 / 0 | 12 | 15 | 49 | 38 |
+| 16-bit | 218 / 0 | 9 | 11 | 50 | 33 |
+| 32-bit | 218 / 0 | 8 | 11 | 49 | 34 |
+
+(ticks of 1/50 s, 4096 or 256 operations; text and templates are drawn by
+rtg.library in software.) Each small operation costs ~86 us: the per-draw
+state (vertex resource, draw packet, vertices) goes over a 6 MB/s bus.
+
+- The rtg.library minterm arrives in the low nibble: ROP3 = nibble x 0x11
+  (the high nibble gave ROP 0, every copy black).
+- rtg.library's software routines may call FillRect and then write pixels
+  at once: while one runs, engine operations complete before returning.
+- Workbench on the card at 1024x768 in 8, 16 and 32-bit (32-bit modes are
+  "24" in the mode list), Shell listings scrolled, drawers: screenshots and
+  photos agree; blue title bars, no colour casts; the hardware pointer shows.
+- Early DMA arena: `egdma` before the monitor loads gets CPU `0x4FE00000`
+  (top 2 MB of the window), the monitor load keeps it, Picasso96 tests pass
+  with it in place.

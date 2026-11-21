@@ -289,6 +289,7 @@ BOOL InitChip(__REGA0(struct BoardInfo *bi), __REGA6(struct EgChipBase *base))
     base->BoardInfo = bi;
     board->Base = base;
     board->Format = ~0UL;
+    InitSemaphore(&board->EngineLock);
     board->BiosImage = AllocMem(EG_BIOS_SIZE, MEMF_PUBLIC);
     ParseOptions(&board->Opt, handoff.ToolTypes);
 

@@ -44,6 +44,7 @@ struct radeon_accel_state {
     ULONG dst_size;
     int ib_reset_op;
     struct r600_accel_object dst_obj;
+    int prim_type;          /* Evergreen.chip: 0 = DI_PT_RECTLIST */
 };
 
 typedef struct XatiInfo {

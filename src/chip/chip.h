@@ -72,7 +72,9 @@ struct EgBoard {
     UBYTE TimingValid, DisplayOn, SwitchOn, Dpms;
     UBYTE Initialized, AccelReady, AccelPending, ModeSet;
     UBYTE InSoftware;     /* inside an rtg.library software routine */
-    UBYTE Pad3[3];
+    UBYTE Locked3D;       /* a 3D client holds the engine */
+    UBYTE Pad3[2];
+    struct SignalSemaphore EngineLock;
     ULONG LastFence;
     ULONG CursorOffset;
     ULONG CursorColors[3];
@@ -93,6 +95,16 @@ BOOL InitEvergreenChipFeatures(__REGA0(struct BoardInfo *bi),
 ULONG EgEarlyInit(__REGA0(const struct PrometheusEvergreenHandoff *handoff),
                   __REGA6(struct EgChipBase *base));
 void EgReleaseBoard(struct EgChipBase *base);
+
+/* eg3d.c: 3D hand-off API (include/evergreen3d.h) */
+struct Eg3DInfo;
+BOOL Eg3DGetInfo(__REGA0(struct Eg3DInfo *info), __REGA6(struct EgChipBase *base));
+BOOL Eg3DLock(__REGA6(struct EgChipBase *base));
+void Eg3DUnlock(__REGA6(struct EgChipBase *base));
+ULONG Eg3DSubmit(__REGD0(ULONG offset), __REGD1(ULONG dwords),
+                 __REGA6(struct EgChipBase *base));
+BOOL Eg3DWait(__REGD0(ULONG fence), __REGA6(struct EgChipBase *base));
+BOOL Eg3DDone(__REGD0(ULONG fence), __REGA6(struct EgChipBase *base));
 
 /* p96_mode.c */
 ULONG EgFormats(const struct EgBoard *board);

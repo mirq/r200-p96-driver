@@ -1416,7 +1416,7 @@ void evergreen_finish_op(ScrnInfoPtr pScrn, int vtx_size)
     evergreen_set_vtx_resource(pScrn, &vtx_res, RADEON_GEM_DOMAIN_GTT);
 
     /* Draw */
-    draw_conf.prim_type          = DI_PT_RECTLIST;
+    draw_conf.prim_type          = accel_state->prim_type ? accel_state->prim_type : DI_PT_RECTLIST;
     draw_conf.vgt_draw_initiator = DI_SRC_SEL_AUTO_INDEX;
     draw_conf.num_instances      = 1;
     draw_conf.num_indices        = vtx_res.vtx_num_entries / vtx_res.vtx_size_dw;

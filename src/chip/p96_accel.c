@@ -14,6 +14,7 @@
 #include "chip.h"
 #include "eg_layout.h"
 #include "eg_post.h"
+#include "eg_regs.h"
 
 static BOOL Surface(struct BoardInfo *bi, struct RenderInfo *ri,
                     RGBFTYPE format, struct EgSurf *s)
@@ -55,15 +56,45 @@ static BOOL Ready(struct EgBoard *board)
     return TRUE;
 }
 
+/* The engine is shared with a 3D client (eg3d.c): 2D hooks only use the
+ * ring while they hold EngineLock (AttemptSemaphore: never block inside
+ * rtg.library); without it they draw in software. */
+static BOOL Take(struct BoardInfo *bi, struct EgBoard *board)
+{
+    struct ExecBase *SysBase = bi->ExecBase;
+    return Ready(board) && AttemptSemaphore(&board->EngineLock);
+}
+
+static void Give(struct BoardInfo *bi, struct EgBoard *board)
+{
+    struct ExecBase *SysBase = bi->ExecBase;
+    ReleaseSemaphore(&board->EngineLock);
+}
+
 /* the engine must be idle before the CPU touches VRAM */
 void EgIdle(struct EgBoard *board)
 {
-    if (board && board->AccelPending) {
+    struct ExecBase *SysBase = *(struct ExecBase **)4UL;
+
+    if (!board || !board->AccelPending)
+        return;
+    if (AttemptSemaphore(&board->EngineLock)) {
         if (!eg_cp_idle(&board->Cp)) {
             eg_log(&board->Hw, "evergreen: engine timeout, acceleration off\n");
             board->AccelReady = 0;
         }
         board->AccelPending = 0;
+        ReleaseSemaphore(&board->EngineLock);
+    } else {
+        /* a 3D client owns the ring: poll for idle without touching it */
+        ULONG i;
+        for (i = 0; i < 20000UL; ++i) {
+            if (eg_fast_rd32(&board->Hw, CP_RB_RPTR) ==
+                    (board->Cp.Committed & (board->Cp.RingDw - 1)) &&
+                !(eg_fast_rd32(&board->Hw, GRBM_STATUS) & GRBM_GUI_ACTIVE))
+                break;
+            eg_delay(&board->Hw, 100);
+        }
     }
 }
 
@@ -82,14 +113,18 @@ static void ASM EgFillRect(__REGA0(struct BoardInfo *bi),
     struct EgBoard *board = EgGetBoard(bi);
     struct EgSurf s;
 
-    if (Ready(board) && Surface(bi, ri, format, &s) &&
-        (mask == 0xff || s.Bpp != 1) && !Small(board, w, h, s.Bpp) &&
-        eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC)) {
-        board->AccelPending = 1;
-        board->HwFills++;
-        if (board->InSoftware)
-            EgIdle(board);
-        return;
+    if (Take(bi, board)) {
+        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
+            !Small(board, w, h, s.Bpp) &&
+            eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC)) {
+            board->AccelPending = 1;
+            board->HwFills++;
+            if (board->InSoftware)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
     }
     EgIdle(board);
     if (board)
@@ -105,14 +140,17 @@ static void ASM EgInvertRect(__REGA0(struct BoardInfo *bi),
     struct EgBoard *board = EgGetBoard(bi);
     struct EgSurf s;
 
-    if (Ready(board) && Surface(bi, ri, format, &s) &&
-        (mask == 0xff || s.Bpp != 1) &&
-        eg_draw_fill(&board->Draw, &s, x, y, w, h, 0, 0x55)) {
-        board->AccelPending = 1;
-        board->HwFills++;
-        if (board->InSoftware)
-            EgIdle(board);
-        return;
+    if (Take(bi, board)) {
+        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
+            eg_draw_fill(&board->Draw, &s, x, y, w, h, 0, 0x55)) {
+            board->AccelPending = 1;
+            board->HwFills++;
+            if (board->InSoftware)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
     }
     EgIdle(board);
     bi->InvertRectDefault(bi, ri, x, y, w, h, mask, format);
@@ -127,14 +165,17 @@ static void ASM EgBlitRect(__REGA0(struct BoardInfo *bi),
     struct EgBoard *board = EgGetBoard(bi);
     struct EgSurf s;
 
-    if (Ready(board) && Surface(bi, ri, format, &s) &&
-        (mask == 0xff || s.Bpp != 1) &&
-        eg_draw_copy(&board->Draw, &s, sx, sy, &s, dx, dy, w, h, 0xCC)) {
-        board->AccelPending = 1;
-        board->HwBlits++;
-        if (board->InSoftware)
-            EgIdle(board);
-        return;
+    if (Take(bi, board)) {
+        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
+            eg_draw_copy(&board->Draw, &s, sx, sy, &s, dx, dy, w, h, 0xCC)) {
+            board->AccelPending = 1;
+            board->HwBlits++;
+            if (board->InSoftware)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
     }
     EgIdle(board);
     if (board)
@@ -154,15 +195,18 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
     struct EgBoard *board = EgGetBoard(bi);
     struct EgSurf src, dst;
 
-    if (Ready(board) && Surface(bi, sri, format, &src) &&
-        Surface(bi, dri, format, &dst) &&
-        eg_draw_copy(&board->Draw, &src, sx, sy, &dst, dx, dy, w, h,
-                     eg_minterm_rop3(opCode))) {
-        board->AccelPending = 1;
-        board->HwBlits++;
-        if (board->InSoftware)
-            EgIdle(board);
-        return;
+    if (Take(bi, board)) {
+        if (Surface(bi, sri, format, &src) && Surface(bi, dri, format, &dst) &&
+            eg_draw_copy(&board->Draw, &src, sx, sy, &dst, dx, dy, w, h,
+                         eg_minterm_rop3(opCode))) {
+            board->AccelPending = 1;
+            board->HwBlits++;
+            if (board->InSoftware)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
     }
     EgIdle(board);
     if (board)
