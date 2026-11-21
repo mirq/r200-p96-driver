@@ -62,7 +62,7 @@ TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egrom 
 P96_TOOLS := p96screen rtgpresent wbmode
 P96_TOOL_BINARIES := $(addprefix $(BUILD)/tools/,$(P96_TOOLS))
 ICON_TOOLTYPES := BOARDTYPE=Prometheus
-TOOL_COMMON := tools/tool_env.c
+TOOL_COMMON := tools/tool_env.c tools/eg_setup.c
 
 CARD_SOURCES := \
 	$(CARD_DIR)/vbcc_libinit.c \

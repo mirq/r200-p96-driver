@@ -54,3 +54,37 @@ shadow never reports memory ready, so the 5 s loop guard fires), **6138
 accesses, CRC `2d00fd4a` on both**. The interpreter reads the BIOS byte-wise
 and keeps the parameter space little-endian, so this was expected; it is now
 measured.
+
+## POST (egpost, 2026-11-21)
+
+ASIC_Init on the 68060: 134 ms. `CONFIG_MEMSIZE` 2048 MB, 2 x 32-bit
+channels (`MC_ARB_RAMCFG` `0x000012a5`). Memory controller as Linux
+`evergreen_mc_program`: VRAM at GPU 0 (`MC_VM_FB_LOCATION` `0x007f0000`), HDP
+non-surface aperture from 0, VGA aperture and renderer off. Pattern tests
+through the aperture clean at 0, 1 MB, 128 MB and 256 MB - 64 KB; 1 MB write
+plus read-back 794 ms. The GPU warms from 29 C (cold) to ~60 C within minutes
+of POST (idle, default clocks) and stays there.
+
+## Display (egmode, 2026-11-21)
+
+Object table: HDMI (connector `0x310c`, UNIPHY1 link B, HPD1, DDC id `0x93`),
+DVI-D (`0x3104`, UNIPHY link A, HPD4, DDC `0x91`), VGA (`0x3105`, DAC1, DDC
+`0x90`). FirmwareInfo 2.1: reference 27 MHz, PLL out 600-1200 MHz, display
+engine clock 600 MHz, max pixel clock 400 MHz. DDC by GPIO bit-bang reads the
+LG monitor's EDID (`GSM` `0x4366`, preferred 1024x768 at 94.5 MHz).
+
+| Mode | Format | PLL (fb.frac/ref/post) | Pixel clock | Frame rate measured / expected |
+|---|---|---|---|---|
+| 640x480 | 8, 16, 32-bit | 69.0/2/37 | 25.170 MHz | 59.98 / 59.94 Hz |
+| 1024x768 | 16-bit | 53.0/2/11 | 65.040 MHz | 60.07 / 60.00 Hz |
+| 1280x1024 | 32-bit | 88.0/2/11 | 108.000 MHz | 60.01 / 60.02 Hz |
+
+All photographed on the VGA monitor: colour bars in the right order and
+an 8-step grey ramp, written by the 68k as **native big-endian** pixels
+(`A8R8G8B8` longs, `R5G6B5` words) with `GRPH_SWAP_CONTROL` 8IN32 / 8IN16.
+The phone camera's HDR mode lifts blacks to grey and flattens smooth
+gradients: use stepped patterns for photo checks.
+
+DVI/HDMI: transmitters initialised (UNIPHYTransmitterControl INIT) without
+errors; nothing attached, so HPD senses no and DDC gets no answer. Picture
+test pending a DVI display.
