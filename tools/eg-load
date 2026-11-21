@@ -1,0 +1,13 @@
+; eg-load - start Evergreen.chip from PI0:evg for testing.
+; Transient: LIBS: is re-assigned with PI0:evg/Libs first (prometheus.library
+; 4.7, Prometheus.card 7.604, Evergreen.chip); a reboot restores everything.
+; Run it right after a reboot, before anything opens prometheus.library.
+; Nothing on the system partition is changed.
+Assign LIBS: PI0:evg/Libs SYS:Libs
+If NOT EXISTS PI0:evg/Devs/Monitors/Evergreen
+  Copy DEVS:Monitors/Prometheus PI0:evg/Devs/Monitors/Evergreen
+EndIf
+Version PI0:evg/Libs/prometheus.library
+Version PI0:evg/Libs/Picasso96/Prometheus.card
+Version PI0:evg/Libs/Picasso96/Evergreen.chip
+PI0:evg/Devs/Monitors/Evergreen

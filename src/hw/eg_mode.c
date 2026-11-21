@@ -846,6 +846,9 @@ void eg_scanout(struct EgHw *hw, int crtc, ULONG base, ULONG pitch, ULONG fmt,
     ULONG off = eg_crtc_offsets[crtc];
     ULONG ctl, swap = EG_GRPH_ENDIAN_SWAP(EG_GRPH_ENDIAN_NONE);
     ULONG addr = hw->VramGpuBase + base;
+    /* the surface address has 256-byte granularity: the rest becomes the
+     * viewport x start (4-pixel granularity, Linux dce4_crtc_do_set_base) */
+    ULONG xstart = ((addr & 0xff) / eg_fmt_bpp(fmt)) & ~3UL;
 
     switch (fmt) {
     case EG_FMT_CLUT8:
@@ -891,12 +894,12 @@ void eg_scanout(struct EgHw *hw, int crtc, ULONG base, ULONG pitch, ULONG fmt,
     eg_wr32(hw, EVERGREEN_GRPH_SURFACE_OFFSET_Y + off, 0);
     eg_wr32(hw, EVERGREEN_GRPH_X_START + off, 0);
     eg_wr32(hw, EVERGREEN_GRPH_Y_START + off, 0);
-    eg_wr32(hw, EVERGREEN_GRPH_X_END + off, width);
+    eg_wr32(hw, EVERGREEN_GRPH_X_END + off, pitch < 16384 ? pitch : 16383);
     eg_wr32(hw, EVERGREEN_GRPH_Y_END + off, height);
     eg_wr32(hw, EVERGREEN_GRPH_PITCH + off, pitch);
     eg_wr32(hw, EVERGREEN_GRPH_ENABLE + off, 1);
     eg_wr32(hw, EVERGREEN_DESKTOP_HEIGHT + off, height);
-    eg_wr32(hw, EVERGREEN_VIEWPORT_START + off, 0);
+    eg_wr32(hw, EVERGREEN_VIEWPORT_START + off, xstart << 16);
     eg_wr32(hw, EVERGREEN_VIEWPORT_SIZE + off,
             ((ULONG)width << 16) | ((height + 1) & ~1UL));
     eg_wr32(hw, EVERGREEN_MASTER_UPDATE_MODE + off, 0);

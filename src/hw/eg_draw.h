@@ -48,7 +48,7 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
 BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
                   const struct EgSurf *dst, WORD dx, WORD dy, WORD w, WORD h,
                   UBYTE rop3);
-/* Amiga minterm (P96 BlitRect, high nibble significant) -> ROP3 */
+/* rtg.library minterm (significant nibble in bits 3..0) -> ROP3 */
 UBYTE eg_minterm_rop3(UBYTE minterm);
 
 #endif

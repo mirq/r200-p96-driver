@@ -137,7 +137,7 @@ static void TestBpp(struct EgHw *hw, int bpp)
     /* ROP copy: dst = src xor dst, dst cleared to a constant first */
     for (j = 0; j < SH; ++j) for (i = 0; i < SW; ++i) Put(hw, &s, i, j, Pat(i, j, bpp));
     eg_draw_fill(&Draw, &s, 140, 40, 50, 10, Mask(bpp) & 0x0f0f0f0fUL, 0xCC);
-    eg_draw_copy(&Draw, &s, 0, 0, &s, 140, 40, 50, 10, eg_minterm_rop3(0x60));
+    eg_draw_copy(&Draw, &s, 0, 0, &s, 140, 40, 50, 10, eg_minterm_rop3(0x06));
     Sync();
     o[0] = 140; o[1] = 40; o[2] = (int)(Mask(bpp) & 0x0f0f0f0fUL);
     Expect("copy minterm 0x60 (xor)", hw, &s, 140, 40, 50, 10, XorF, o);
@@ -165,6 +165,25 @@ int main(int argc, char **argv)
         printf("engine init failed\n");
         rc = 20;
         goto out;
+    }
+    if (tool_arg(argc, argv, "SEQ")) {
+        /* rtg.library's order: fill, fill, overlapping copy, then wait */
+        struct EgSurf sc = { SURF_OFF, 768, 768, 300, 1, { 0 } };
+        int k;
+        for (k = 0; k < 2; ++k) {
+            ULONG a = 3, b = 4;
+            int o2[3] = { 10, 0, 0 };
+            for (i = 0; i < 300; ++i) { int x; for (x = 0; x < 768; ++x) Put(hw, &sc, x, (int)i, 0); }
+            eg_draw_fill(&Draw, &sc, 20, 80, 20, 20, a, 0xCC);
+            eg_draw_fill(&Draw, &sc, 40, 80, 20, 20, b, 0xCC);
+            if (k == 1) Sync();
+            eg_draw_copy(&Draw, &sc, 20, 80, &sc, 30, 80, 40, 20, 0xCC);
+            Sync();
+            printf("%s: pixel(35,90)=%lu (3) pixel(55,90)=%lu (4)\n", k ? "with sync" : "no sync",
+                   Get(hw, &sc, 35, 90), Get(hw, &sc, 55, 90));
+            (void)o2;
+        }
+        goto done;
     }
     TestBpp(hw, 1);
     TestBpp(hw, 2);
@@ -196,6 +215,7 @@ int main(int argc, char **argv)
         Sync();
         printf("screen: bars top, copy below with an inverted band\n");
     }
+done:
     printf("GRBM_STATUS %08lx, temperature %ld C\n", eg_rd32(hw, GRBM_STATUS),
            (long)eg_temperature(hw));
     if (Fails)

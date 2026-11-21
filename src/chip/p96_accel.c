@@ -1,0 +1,209 @@
+/*
+ * Accelerated Picasso96 drawing hooks on the Evergreen 3D engine
+ * (src/hw/eg_draw.c, after the X driver's EXA code).
+ *
+ * Pattern as in GeForce7200.chip: validate the RenderInfo; if the engine can
+ * do it, put the operation in the ring and kick (no wait); otherwise wait
+ * for the engine and call rtg.library's software routine. WaitBlitter waits
+ * for a fence. Pens are raw pixel values in the screen's format, written as
+ * 68k-native words/longs, exactly like the CPU writes them
+ * (docs/04-endianness.md). A dead ring switches the board to software.
+ */
+#include <proto/exec.h>
+
+#include "chip.h"
+#include "eg_layout.h"
+#include "eg_post.h"
+
+static BOOL Surface(struct BoardInfo *bi, struct RenderInfo *ri,
+                    RGBFTYPE format, struct EgSurf *s)
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    ULONG addr, off, rows;
+    UBYTE bpp;
+
+    if (!ri || !ri->Memory || !EgFormatInfo(board, format, &bpp, NULL))
+        return FALSE;
+    addr = (ULONG)ri->Memory;
+    if (addr < (ULONG)bi->MemoryBase ||
+        addr >= (ULONG)bi->MemoryBase + bi->MemorySize)
+        return FALSE;
+    if (ri->BytesPerRow <= 0 || ((ULONG)ri->BytesPerRow % (8UL * bpp)) ||
+        ri->BytesPerRow > 0x7f00)
+        return FALSE;
+    off = addr - (ULONG)bi->MemoryBase;
+    if (off % bpp)
+        return FALSE;
+    rows = (bi->MemorySize - off) / (ULONG)ri->BytesPerRow;
+    s->Offset = off;
+    s->BytesPerRow = (ULONG)ri->BytesPerRow;
+    s->Width = (UWORD)((ULONG)ri->BytesPerRow / bpp);
+    s->Height = (UWORD)(rows > 16384 ? 16384 : rows);
+    s->Bpp = bpp;
+    return TRUE;
+}
+
+static BOOL Ready(struct EgBoard *board)
+{
+    if (!board || !board->AccelReady)
+        return FALSE;
+    if (board->Cp.Dead) {
+        eg_log(&board->Hw, "evergreen: ring dead, acceleration off\n");
+        board->AccelReady = 0;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* the engine must be idle before the CPU touches VRAM */
+void EgIdle(struct EgBoard *board)
+{
+    if (board && board->AccelPending) {
+        if (!eg_cp_idle(&board->Cp)) {
+            eg_log(&board->Hw, "evergreen: engine timeout, acceleration off\n");
+            board->AccelReady = 0;
+        }
+        board->AccelPending = 0;
+    }
+}
+
+static BOOL Small(struct EgBoard *board, WORD w, WORD h, UBYTE bpp)
+{
+    /* tiny areas are cheaper for the CPU than ~200 command dwords */
+    return (ULONG)w * (ULONG)h * bpp < board->Opt.SmallFill;
+}
+
+static void ASM EgFillRect(__REGA0(struct BoardInfo *bi),
+                           __REGA1(struct RenderInfo *ri), __REGD0(WORD x),
+                           __REGD1(WORD y), __REGD2(WORD w), __REGD3(WORD h),
+                           __REGD4(ULONG pen), __REGD5(UBYTE mask),
+                           __REGD7(RGBFTYPE format))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+
+    if (Ready(board) && Surface(bi, ri, format, &s) &&
+        (mask == 0xff || s.Bpp != 1) && !Small(board, w, h, s.Bpp) &&
+        eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC)) {
+        board->AccelPending = 1;
+        board->HwFills++;
+        return;
+    }
+    EgIdle(board);
+    if (board)
+        board->SwFills++;
+    bi->FillRectDefault(bi, ri, x, y, w, h, pen, mask, format);
+}
+
+static void ASM EgInvertRect(__REGA0(struct BoardInfo *bi),
+                             __REGA1(struct RenderInfo *ri), __REGD0(WORD x),
+                             __REGD1(WORD y), __REGD2(WORD w), __REGD3(WORD h),
+                             __REGD4(UBYTE mask), __REGD7(RGBFTYPE format))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+
+    if (Ready(board) && Surface(bi, ri, format, &s) &&
+        (mask == 0xff || s.Bpp != 1) &&
+        eg_draw_fill(&board->Draw, &s, x, y, w, h, 0, 0x55)) {
+        board->AccelPending = 1;
+        board->HwFills++;
+        return;
+    }
+    EgIdle(board);
+    bi->InvertRectDefault(bi, ri, x, y, w, h, mask, format);
+}
+
+static void ASM EgBlitRect(__REGA0(struct BoardInfo *bi),
+                           __REGA1(struct RenderInfo *ri), __REGD0(WORD sx),
+                           __REGD1(WORD sy), __REGD2(WORD dx), __REGD3(WORD dy),
+                           __REGD4(WORD w), __REGD5(WORD h), __REGD6(UBYTE mask),
+                           __REGD7(RGBFTYPE format))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+
+    if (Ready(board) && Surface(bi, ri, format, &s) &&
+        (mask == 0xff || s.Bpp != 1) &&
+        eg_draw_copy(&board->Draw, &s, sx, sy, &s, dx, dy, w, h, 0xCC)) {
+        board->AccelPending = 1;
+        board->HwBlits++;
+        return;
+    }
+    EgIdle(board);
+    if (board)
+        board->SwBlits++;
+    bi->BlitRectDefault(bi, ri, sx, sy, dx, dy, w, h, mask, format);
+}
+
+static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
+                                         __REGA1(struct RenderInfo *sri),
+                                         __REGA2(struct RenderInfo *dri),
+                                         __REGD0(WORD sx), __REGD1(WORD sy),
+                                         __REGD2(WORD dx), __REGD3(WORD dy),
+                                         __REGD4(WORD w), __REGD5(WORD h),
+                                         __REGD6(UBYTE opCode),
+                                         __REGD7(RGBFTYPE format))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf src, dst;
+
+    if (Ready(board) && Surface(bi, sri, format, &src) &&
+        Surface(bi, dri, format, &dst) &&
+        eg_draw_copy(&board->Draw, &src, sx, sy, &dst, dx, dy, w, h,
+                     eg_minterm_rop3(opCode))) {
+        board->AccelPending = 1;
+        board->HwBlits++;
+        return;
+    }
+    EgIdle(board);
+    if (board)
+        board->SwBlits++;
+    bi->BlitRectNoMaskCompleteDefault(bi, sri, dri, sx, sy, dx, dy, w, h,
+                                      opCode, format);
+}
+
+static void ASM EgWaitBlitter(__REGA0(struct BoardInfo *bi))
+{
+    EgIdle(EgGetBoard(bi));
+}
+
+static BOOL ASM EgFreeCardMemHook(__REGA0(struct BoardInfo *bi), __REGA1(APTR mem))
+{
+    /* memory about to be reused: the engine may still be drawing into it */
+    struct EgBoard *board = EgGetBoard(bi);
+    EgIdle(board);
+    return board && board->FreeCardMemDefault ? board->FreeCardMemDefault(bi, mem)
+                                              : FALSE;
+}
+
+BOOL EgInitAcceleration(struct BoardInfo *bi)
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    struct EgHw *hw = &board->Hw;
+    ULONG priv = board->PrivOffset;
+
+    eg_gfx_reset(hw);
+    eg_gpu_init(hw);
+    if (!eg_cp_init(&board->Cp, hw, priv + EG_PRIV_RING, EG_RING_SIZE,
+                    priv + EG_PRIV_FENCE) ||
+        !eg_draw_init(&board->Draw, hw, &board->Cp, priv + EG_PRIV_SHADERS,
+                      priv + EG_PRIV_STREAM, EG_STREAM_SIZE,
+                      EG_GPU_TEMP(hw->ApertureSize), EG_GPU_TEMP_SIZE)) {
+        eg_log(hw, "evergreen: command processor failed, no acceleration\n");
+        return FALSE;
+    }
+    board->AccelReady = 1;
+    board->AccelPending = 0;
+    board->FreeCardMemDefault = bi->FreeCardMem;
+    bi->FreeCardMem = EgFreeCardMemHook;
+    bi->FillRect = EgFillRect;
+    bi->InvertRect = EgInvertRect;
+    bi->BlitRect = EgBlitRect;
+    bi->BlitRectNoMaskComplete = EgBlitRectNoMaskComplete;
+    bi->WaitBlitter = EgWaitBlitter;
+    bi->Flags |= BIF_BLITTER;
+    eg_log(hw, "evergreen: acceleration on (3D engine, ring at %08lx)\n",
+           (unsigned long)(priv + EG_PRIV_RING));
+    return TRUE;
+}

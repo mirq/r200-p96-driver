@@ -48,13 +48,10 @@ static RADEONInfoPtr Info(struct EgDraw *d)
 
 UBYTE eg_minterm_rop3(UBYTE m)
 {
-    /* minterm bits 7..4: SD = 11, 10, 01, 00; ROP3 bit (P S D) */
-    UBYTE r = 0;
-    if (m & 0x80) r |= 0x88;   /* S=1 D=1 */
-    if (m & 0x40) r |= 0x44;   /* S=1 D=0 */
-    if (m & 0x20) r |= 0x22;   /* S=0 D=1 */
-    if (m & 0x10) r |= 0x11;   /* S=0 D=0 */
-    return r;
+    /* rtg.library passes the minterm's significant nibble in bits 3..0:
+     * bit 3 = S&D, 2 = S&~D, 1 = ~S&D, 0 = ~S&~D - the ROP3 layout for
+     * (S, D) at P = 0 and P = 1 (GeForce7200.chip uses the same formula) */
+    return (UBYTE)((m & 0x0f) * 0x11);
 }
 
 static void WriteShaders(struct EgDraw *d, ULONG off)
@@ -231,7 +228,11 @@ static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize,
 
     st->vbo.vb_start_op = (LONG)vbGpu;
     st->vbo.vb_offset = vbGpu + vbBytes;
-    st->dst_size = dstBytes;
+    /* finish_op flushes the colour buffer from GPU address 0 (X relies on a
+     * relocation to add the buffer address, which we do not have): flush
+     * the whole range so a following texture read sees the data */
+    (void)dstBytes;
+    st->dst_size = 0xffffffffUL;
     st->dst_obj.domain = RADEON_GEM_DOMAIN_VRAM;
     evergreen_finish_op(Info(d), (int)vtxSize);
     eg_cp_commit(d->Cp);
