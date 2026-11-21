@@ -7,7 +7,7 @@
 ; or Firebird PCI bridge with an AMD Radeon HD 5450 (Evergreen/Cedar)).
 ;
 ;   Execute Install                 install to SYS:
-;   Execute Install TARGET=RAM:t/   trial run into another directory
+;   Execute Install TARGET=RAM:t/   trial run into another (existing) directory
 ;
 ; The current prometheus.library, Prometheus.card and Evergreen.chip are
 ; kept as .previous copies. Startup files are never changed: the lines to

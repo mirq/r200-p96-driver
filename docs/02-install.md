@@ -13,7 +13,7 @@ From the unpacked archive:
 
 ```
 Execute Install                  ; installs to SYS:
-Execute Install TARGET=RAM:t/    ; trial run into another directory
+Execute Install TARGET=RAM:t/    ; trial run into another directory (must exist)
 ```
 
 Install copies `Libs/prometheus.library` (4.7),

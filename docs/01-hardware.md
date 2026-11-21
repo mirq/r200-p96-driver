@@ -152,3 +152,36 @@ HDP; anything else that reads engine output with the CPU must write
 Three reboots in a row, each: driver loaded through `eg-load`, p96screen
 test suite at 8 (twice), 16 and 32-bit, the 3D demo: every run passed
 (222/222/218/218 checks, 52/52 texels).
+
+## Full boot sequence step by step (Gate 7, 2026-11-21)
+
+From the minimal boot (SetPatch, Mount, A314), with `LIBS:` assigned to
+`PI0:evg/Libs` first in place of an install, every line of the saved
+`S:startup-sequence.bak` and `S:User-Startup` run in order from the agent
+(`LoadMonDrvs` = the Evergreen monitor; A314shd already running; console
+patches left out):
+
+- Before the monitor: `Copy tone3s.raw AUDIO:B/16/C/1/F/22050/T/SIGNED`
+  (AHI unit 0 = CA0106 16-bit stereo, mode `0x00CA0002`) takes 3 s longer
+  than other commands, i.e. the 3 s sample plays; `egdma` gets the early
+  arena at CPU `0x4FE00000`.
+- The monitor loads; IPrefs moves the Workbench onto the card (1024x768x8,
+  user prefs, backdrop picture); `rtgpresent` returns 0.
+- `Execute S:Network-Startup`: Roadshow brings up `openpci_8139.device`
+  (MAC `00:0E:2E:B8:C9:FD`, link up, 2 packets sent, nothing received, no
+  DHCP answer, as with g72).
+- After LoadWB: the same sound copy plays again (3 s), `egdma` still gets
+  arena memory.
+
+Window moves (Gate 6): the System drawer dragged by its title bar across
+icons and the backdrop picture, twice: the window content is pixel-identical
+at all three positions (screenshots), the uncovered desktop is restored
+(only the double-clicked icon is now drawn selected), the photo agrees.
+
+800x600x32 (Gate 3): bars and grey steps photographed, 60.33 Hz (60.32
+expected).
+
+Installer: `Execute Install TARGET=RAM:t/inst/` from the unpacked zip, run
+twice: versions 4.7 / 7.604 / 1.0 installed, the second run keeps
+`.previous` copies of all three. The real install into `SYS:` is left to the
+user.
