@@ -26,3 +26,13 @@ every operation re-emits all engine state; to be cached).
 
 So no bulk data is ever byte-swapped by the 68k: per operation the CPU
 swaps at most the four constant longs of a fill.
+
+## 1-bit textures (FMT_1), measured 2026-11-21
+
+`eg2d MONO`: a 1-bit texture (`FMT_1`, linear, no endian swap) expanded by
+`evergreen_expand_ps` gives exact foreground/background/transparent pixels at
+8, 16 and 32-bit. The texture unit reads each byte **LSB first** (texel 0 =
+bit 0); bytes stay in address order. Amiga bitmaps are MSB first, so rows
+are uploaded through a bit-reverse table (`eg_bitrev`). Row pitch must be a
+multiple of **512 bits (64 bytes)**: 512, 1024, 1536, 2048 work; 32-256 and
+768 read the wrong rows.

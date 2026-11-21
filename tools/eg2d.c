@@ -84,6 +84,69 @@ static ULONG ConstF(int x, int y, int b, void *u) { (void)x; (void)y; (void)b; r
 static ULONG PatF(int x, int y, int b, void *u) { int *o = u; return Pat(x - o[0], y - o[1], b); }
 static ULONG XorF(int x, int y, int b, void *u) { int *o = u; return Pat(x - o[0], y - o[1], b) ^ (ULONG)o[2]; }
 
+static const UBYTE MonoRows[4][4] = {
+    { 0x80, 0x00, 0x00, 0x01 },
+    { 0x12, 0x34, 0x56, 0x78 },
+    { 0xf0, 0x0f, 0xaa, 0x55 },
+    { 0x01, 0x80, 0xc3, 0x3c },
+};
+
+static BOOL Sync(void);
+
+/* 1-bit expansion: which texel bit lands on which pixel (MSB-first wanted) */
+static void TestMono(struct EgHw *hw, int bpp, ULONG pitchBits, int transparent, int show)
+{
+    struct EgSurf s;
+    ULONG fg = bpp == 1 ? 0xa5 : bpp == 2 ? 0xf81f : 0x11223344UL;
+    ULONG bg = bpp == 1 ? 0x3c : bpp == 2 ? 0x07e0 : 0x55667788UL;
+    ULONG pre = bpp == 1 ? 0x99 : bpp == 2 ? 0x9999 : 0x99999999UL;
+    ULONG gpu, bad = 0;
+    volatile UBYTE *m;
+    int i, j;
+
+    s.Offset = SURF_OFF;
+    s.BytesPerRow = SW * bpp;
+    s.Width = SW;
+    s.Height = SH;
+    s.Bpp = (UBYTE)bpp;
+    for (j = 0; j < 8; ++j) for (i = 0; i < 64; ++i) Put(hw, &s, i, j, pre);
+    m = eg_draw_upload(&Draw, pitchBits / 8 * 4, &gpu);
+    if (!m) { printf("  FAIL upload\n"); ++Fails; return; }
+    for (j = 0; j < 4; ++j)
+        for (i = 0; i < 4; ++i)
+            m[(ULONG)j * (pitchBits / 8) + i] = eg_bitrev[MonoRows[j][i]];
+    eg_draw_expand(&Draw, &s, 8, 2, 32, 4, gpu, pitchBits, 32, 4, 0, 0, fg, bg,
+                   transparent, 0xCC);
+    Sync();
+    for (j = 0; j < 4; ++j) {
+        char line[40];
+        for (i = 0; i < 32; ++i) {
+            ULONG g = Get(hw, &s, 8 + i, 2 + j);
+            int bit = (MonoRows[j][i >> 3] >> (7 - (i & 7))) & 1;
+            ULONG want = bit ? fg : transparent ? pre : bg;
+            line[i] = g == fg ? '#' : g == bg ? '.' : g == pre ? ' ' : '?';
+            if (g != want) ++bad;
+        }
+        line[32] = 0;
+        if (show || bad)
+            printf("    row %d |%s|  want %02x%02x%02x%02x\n", j, line, MonoRows[j][0],
+                   MonoRows[j][1], MonoRows[j][2], MonoRows[j][3]);
+    }
+    /* untouched around it */
+    for (i = 0; i < 64; ++i)
+        if (Get(hw, &s, i, 1) != pre || Get(hw, &s, i, 6) != pre) ++bad;
+    if (Get(hw, &s, 7, 3) != pre || Get(hw, &s, 40, 3) != pre) ++bad;
+    ++Checks;
+    if (bad) {
+        ++Fails;
+        printf("  FAIL expand %s %d-bit pitch %lu: %lu bad (sample %08lx)\n",
+               transparent ? "transparent" : "opaque", bpp * 8, pitchBits, bad,
+               Get(hw, &s, 8, 2));
+    } else
+        printf("  ok   expand %s %d-bit pitch %lu\n", transparent ? "transparent" : "opaque",
+               bpp * 8, pitchBits);
+}
+
 static BOOL Sync(void)
 {
     return eg_cp_idle(&Cp);
@@ -165,6 +228,26 @@ int main(int argc, char **argv)
         printf("engine init failed\n");
         rc = 20;
         goto out;
+    }
+    if (tool_arg(argc, argv, "MONO")) {
+        ULONG pb = 2048;
+        int show = tool_arg(argc, argv, "SHOWBITS");
+        if ((s = tool_opt(argc, argv, "ENDIAN"))) Draw.MonoEndian = (ULONG)atol(s);
+        if ((s = tool_opt(argc, argv, "PITCH"))) pb = (ULONG)atol(s);
+        printf("1-bit texture, endian %lu, pitch %lu bits\n", Draw.MonoEndian, pb);
+        if (tool_arg(argc, argv, "PITCHES")) {
+            static const ULONG p[] = { 32, 64, 128, 256, 512, 1024 };
+            for (i = 0; i < 6; ++i)
+                TestMono(hw, 4, p[i], 0, 0);
+        }
+        TestMono(hw, 4, pb, 0, show);
+        TestMono(hw, 4, pb, 1, show);
+        TestMono(hw, 2, pb, 0, 0);
+        TestMono(hw, 2, pb, 1, 0);
+        TestMono(hw, 1, pb, 0, 0);
+        TestMono(hw, 1, pb, 1, 0);
+        printf("%d of %d checks passed\n", Checks - Fails, Checks);
+        goto done;
     }
     if (tool_arg(argc, argv, "SEQ")) {
         /* rtg.library's order: fill, fill, overlapping copy, then wait */

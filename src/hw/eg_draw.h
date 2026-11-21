@@ -39,6 +39,7 @@ struct EgDraw {
     ULONG ConstGpu, ConstPen, ConstGen;
     UBYTE ConstBpp, Pad3[3];
     ULONG StreamGen;        /* bumped when the stream area wraps */
+    ULONG MonoEndian;       /* SQ_TEX ENDIAN_SWAP for 1-bit textures */
     UBYTE InfoMem[64];
     UBYTE StateMem[160];
 };
@@ -57,6 +58,20 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
 BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
                   const struct EgSurf *dst, WORD dx, WORD dy, WORD w, WORD h,
                   UBYTE rop3);
+/* Space for CPU-written data the engine reads next (1-bit textures):
+ * 256-byte aligned, valid until the stream area wraps (which waits for the
+ * engine first). NULL if the engine is not usable. */
+volatile UBYTE *eg_draw_upload(struct EgDraw *d, ULONG bytes, ULONG *gpu);
+/* 1-bit texture (FMT_1, pitchBits per row, texW x texH texels, repeating)
+ * expanded into w x h pixels at x,y: bit 1 = fg, bit 0 = bg or untouched
+ * (transparent); texel (tx, ty) lands on pixel (x, y). */
+BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
+                    WORD w, WORD h, ULONG mono, ULONG pitchBits, ULONG texW,
+                    ULONG texH, WORD tx, WORD ty, ULONG fg, ULONG bg,
+                    BOOL transparent, UBYTE rop3);
+/* bit-reversed bytes: the texture unit reads a 1-bit texel row LSB-first in
+ * each byte, Amiga bitmaps are MSB-first */
+extern const UBYTE eg_bitrev[256];
 /* rtg.library minterm (significant nibble in bits 3..0) -> ROP3 */
 UBYTE eg_minterm_rop3(UBYTE minterm);
 

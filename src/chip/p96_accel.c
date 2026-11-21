@@ -260,6 +260,249 @@ static void ASM EgDrawLine(__REGA0(struct BoardInfo *bi),
     SOFTWARE_LEAVE(board);
 }
 
+/*
+ * Planar bitmaps onto the RTG screen (HippoPlayer's scopes, planar windows):
+ * the engine expands 1-bit data (FMT_1 texture, eg_draw_expand), so only the
+ * bits cross the bus - a 330x64 plane is 64 rows of 64 bytes instead of
+ * 21 KB (8-bit) or 84 KB (32-bit) of pixels. After Radeon9200.chip's planar
+ * path; the 3D engine has no per-bit write mask, so at 8 bits a plane is
+ * merged with ROPs: one AND fill clears the written bits, each data plane is
+ * ORed in (fg = its bit, bg = 0), all-ones planes are ORed with one fill.
+ * Direct targets: pixel = Colors[index]; one opaque pass for the first data
+ * plane, then a transparent pass per further bit combination (at most 3 data
+ * planes, as Radeon9200.chip). Only the copy minterm; planes in VRAM, 4+ data
+ * planes on direct screens and anything the engine cannot place go to
+ * rtg.library's routine.
+ */
+#define PLANAR_COPY 0x0c
+#define PLANE_ZERO  0
+#define PLANE_ONES  1
+#define PLANE_DATA  2
+
+struct Planar {
+    const UBYTE *Row[8];       /* byte holding sx in row sy */
+    UBYTE Class[8];
+    ULONG Bpr;
+    UWORD BitOff;
+    UBYTE Depth, Pad;
+};
+
+static BOOL PlanarSource(struct BoardInfo *bi, struct BitMap *bm, WORD sx, WORD sy,
+                         WORD w, WORD h, struct Planar *p)
+{
+    ULONG k, lo = (ULONG)bi->MemoryBase, hi = lo + bi->MemorySize;
+
+    if (!bm || w <= 0 || h <= 0 || sx < 0 || sy < 0 || !bm->BytesPerRow ||
+        bm->Depth > 8 || (ULONG)sx + (UWORD)w > (ULONG)bm->BytesPerRow * 8UL ||
+        (ULONG)sy + (UWORD)h > bm->Rows)
+        return FALSE;
+    p->Bpr = bm->BytesPerRow;
+    p->BitOff = (UWORD)(sx & 7);
+    p->Depth = bm->Depth;
+    for (k = 0; k < bm->Depth; ++k) {
+        PLANEPTR d = bm->Planes[k];
+        p->Row[k] = NULL;
+        if (!d)
+            p->Class[k] = PLANE_ZERO;
+        else if (d == (PLANEPTR)~0UL)
+            p->Class[k] = PLANE_ONES;
+        else {
+            /* rows in VRAM would be read back through the aperture */
+            if ((ULONG)d >= lo && (ULONG)d < hi)
+                return FALSE;
+            p->Class[k] = PLANE_DATA;
+            p->Row[k] = (const UBYTE *)d + (ULONG)sy * p->Bpr + ((ULONG)sx >> 3);
+        }
+    }
+    return TRUE;
+}
+
+/* Upload the AND of the planes in `and` and the complements of those in
+ * `andNot` (bit-reversed for the texture unit) and expand it; in row bands
+ * that fit the stream area. */
+static BOOL PlanarPass(struct EgBoard *board, const struct EgSurf *s,
+                       const struct Planar *p, UBYTE and, UBYTE andNot,
+                       WORD dx, WORD dy, WORD w, WORD h, ULONG fg, ULONG bg,
+                       BOOL transparent, UBYTE rop3)
+{
+    const UBYTE *rows[8];
+    UBYTE inv[8];
+    ULONG n = 0, k, nb, pitch, band, gpu;
+    WORD y0;
+
+    for (k = 0; k < p->Depth; ++k)
+        if ((and | andNot) & (1U << k)) {
+            if (p->Class[k] != PLANE_DATA)
+                return FALSE;
+            rows[n] = p->Row[k];
+            inv[n] = (UBYTE)((andNot >> k) & 1);
+            ++n;
+        }
+    if (!n)
+        return FALSE;
+    nb = ((ULONG)p->BitOff + (UWORD)w + 7) >> 3;      /* bytes per row used */
+    pitch = (nb + 63) & ~63UL;                          /* 512-bit pitch */
+    band = 65536UL / pitch;
+    if (band > 8192)
+        band = 8192;
+    for (y0 = 0; y0 < h; y0 += (WORD)band) {
+        WORD bh = (WORD)((ULONG)(h - y0) < band ? (ULONG)(h - y0) : band);
+        volatile ULONG *m = (volatile ULONG *)eg_draw_upload(&board->Draw,
+                                                             pitch * (ULONG)bh, &gpu);
+        WORD y;
+        if (!m)
+            return FALSE;
+        for (y = 0; y < bh; ++y) {
+            const UBYTE *src[8];
+            volatile ULONG *d = m + (ULONG)y * (pitch >> 2);
+            ULONG i;
+            for (k = 0; k < n; ++k)
+                src[k] = rows[k] + (ULONG)(y0 + y) * p->Bpr;
+            for (i = 0; i < nb; i += 4) {
+                ULONG v = 0, b;
+                for (b = 0; b < 4; ++b) {
+                    UBYTE c = 0xff;
+                    if (i + b < nb)
+                        for (k = 0; k < n; ++k)
+                            c &= inv[k] ? (UBYTE)~src[k][i + b] : src[k][i + b];
+                    else
+                        c = 0;
+                    v = (v << 8) | eg_bitrev[c];
+                }
+                d[i >> 2] = v;
+            }
+        }
+        if (!eg_draw_expand(&board->Draw, s, dx, (WORD)(dy + y0), w, bh, gpu,
+                            pitch * 8, p->BitOff + (UWORD)w, (ULONG)bh,
+                            (WORD)p->BitOff, 0, fg, bg, transparent, rop3))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL PlanarChunky(struct EgBoard *board, const struct EgSurf *s,
+                         const struct Planar *p, WORD dx, WORD dy, WORD w, WORD h,
+                         UBYTE mask)
+{
+    UBYTE write = (UBYTE)(mask & ((1U << p->Depth) - 1U)), data = 0, ones = 0;
+    ULONG k;
+
+    if (!write)
+        return TRUE;
+    for (k = 0; k < p->Depth; ++k) {
+        UBYTE bit = (UBYTE)(1U << k);
+        if (!(write & bit))
+            continue;
+        if (p->Class[k] == PLANE_ONES)
+            ones |= bit;
+        else if (p->Class[k] == PLANE_DATA)
+            data |= bit;
+    }
+    /* clear every written bit (zero planes stay cleared), then OR in */
+    if (!eg_draw_fill(&board->Draw, s, dx, dy, w, h, (UBYTE)~write, 0x88))
+        return FALSE;
+    for (k = 0; k < p->Depth; ++k) {
+        UBYTE bit = (UBYTE)(1U << k);
+        if ((data & bit) &&
+            !PlanarPass(board, s, p, bit, 0, dx, dy, w, h, bit, 0, FALSE, 0xEE))
+            return FALSE;
+    }
+    if (ones && !eg_draw_fill(&board->Draw, s, dx, dy, w, h, ones, 0xEE))
+        return FALSE;
+    return TRUE;
+}
+
+static BOOL PlanarDirect(struct EgBoard *board, const struct EgSurf *s,
+                         const struct Planar *p, const struct ColorIndexMapping *cim,
+                         WORD dx, WORD dy, WORD w, WORD h, UBYTE mask)
+{
+    UBYTE konst = 0, data = 0, first, sub;
+    ULONG k, n = 0;
+
+    for (k = 0; k < p->Depth; ++k) {
+        UBYTE bit = (UBYTE)(1U << k);
+        if (!(mask & bit))
+            continue;
+        if (p->Class[k] == PLANE_ONES)
+            konst |= bit;
+        else if (p->Class[k] == PLANE_DATA) {
+            data |= bit;
+            ++n;
+        }
+    }
+    if (n > 3)
+        return FALSE;
+    if (!data)
+        return eg_draw_fill(&board->Draw, s, dx, dy, w, h, cim->Colors[konst], 0xCC);
+    first = (UBYTE)(data & (UBYTE)(0U - data));
+    if (!PlanarPass(board, s, p, first, 0, dx, dy, w, h, cim->Colors[konst | first],
+                    cim->Colors[konst], FALSE, 0xCC))
+        return FALSE;
+    for (sub = data; sub; sub = (UBYTE)((sub - 1U) & data)) {
+        ULONG painted, color;
+        if (!(sub & ~first))
+            continue;                   /* {first} alone: drawn by the first pass */
+        painted = (sub & first) ? cim->Colors[konst | first] : cim->Colors[konst];
+        color = cim->Colors[konst | sub];
+        if (color == painted)
+            continue;
+        if (!PlanarPass(board, s, p, sub, (UBYTE)(data & ~sub), dx, dy, w, h,
+                        color, 0, TRUE, 0xCC))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* Copy the band's data-plane rows into Fast RAM once (long reads from chip
+ * RAM through CopyMem), then run every pass of the band from there. */
+static BOOL PlanarBands(struct BoardInfo *bi, struct EgBoard *board,
+                        const struct EgSurf *s, const struct Planar *p,
+                        const struct ColorIndexMapping *cim, WORD dx, WORD dy,
+                        WORD w, WORD h, UBYTE mask)
+{
+    struct ExecBase *SysBase = bi->ExecBase;
+    ULONG nb = ((ULONG)p->BitOff + (UWORD)w + 7) >> 3, nd = 0, k, band;
+    WORD y0;
+
+    for (k = 0; k < p->Depth; ++k)
+        if (p->Class[k] == PLANE_DATA && (mask & (1U << k)))
+            ++nd;
+    /* measured 2026-11-21, 330x64 through a window (ms, software -> engine):
+     * 8-bit 18.4 -> 3.7 (1 plane) ... 24.9 -> 15.3 (5), 17.8 -> 24.0 (8);
+     * 16-bit 23.4 -> 3.1 (1), 25.3 -> 9.7 (2), 26.6 -> 26.4 (3: 7 passes) */
+    if (!board->PlanarBuf || nd > (cim ? 2UL : 5UL))
+        return FALSE;
+    band = nd ? board->PlanarBufSize / (nd * nb) : (ULONG)h;
+    if (band > 1024)
+        band = 1024;                    /* keeps each upload small */
+    if (!band)
+        return FALSE;
+    for (y0 = 0; y0 < h; y0 += (WORD)band) {
+        WORD bh = (WORD)((ULONG)(h - y0) < band ? (ULONG)(h - y0) : band);
+        struct Planar q = *p;
+        UBYTE *buf = board->PlanarBuf;
+        WORD y;
+        q.Bpr = nb;
+        for (k = 0; k < p->Depth; ++k) {
+            if (p->Class[k] != PLANE_DATA)
+                continue;
+            if (!(mask & (1U << k))) {
+                q.Class[k] = PLANE_ZERO;      /* not read by any pass */
+                continue;
+            }
+            for (y = 0; y < bh; ++y)
+                CopyMem((APTR)(p->Row[k] + (ULONG)(y0 + y) * p->Bpr),
+                        buf + (ULONG)y * nb, nb);
+            q.Row[k] = buf;
+            buf += (ULONG)bh * nb;
+        }
+        if (cim ? !PlanarDirect(board, s, &q, cim, dx, (WORD)(dy + y0), w, bh, mask)
+                : !PlanarChunky(board, s, &q, dx, (WORD)(dy + y0), w, bh, mask))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static void ASM EgBlitPlanar2Chunky(__REGA0(struct BoardInfo *bi),
                                     __REGA1(struct BitMap *bm),
                                     __REGA2(struct RenderInfo *ri),
@@ -269,6 +512,25 @@ static void ASM EgBlitPlanar2Chunky(__REGA0(struct BoardInfo *bi),
                                     __REGD6(UBYTE minterm), __REGD7(UBYTE mask))
 {
     struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+    struct Planar p;
+
+    if (board && !board->Opt.NoPlanar && minterm == PLANAR_COPY &&
+        PlanarSource(bi, bm, sx, sy, w, h, &p) && Take(bi, board)) {
+        board->AccelPending = 1;    /* a partial attempt is waited for */
+        if (Surface(bi, ri, RGBFB_CLUT, &s) && s.Bpp == 1 &&
+            PlanarBands(bi, board, &s, &p, NULL, dx, dy, w, h, mask)) {
+            board->AccelPending = 1;
+            board->HwPlanar++;
+            if (board->InSoftware || board->Opt.Sync)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
+    }
+    if (board)
+        board->SwPlanar++;
     SOFTWARE_ENTER(board);
     bi->BlitPlanar2ChunkyDefault(bi, bm, ri, sx, sy, dx, dy, w, h, minterm, mask);
     SOFTWARE_LEAVE(board);
@@ -284,6 +546,25 @@ static void ASM EgBlitPlanar2Direct(__REGA0(struct BoardInfo *bi),
                                     __REGD6(UBYTE minterm), __REGD7(UBYTE mask))
 {
     struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+    struct Planar p;
+
+    if (board && !board->Opt.NoPlanar && cim && minterm == PLANAR_COPY && ri &&
+        PlanarSource(bi, bm, sx, sy, w, h, &p) && Take(bi, board)) {
+        board->AccelPending = 1;    /* a partial attempt is waited for */
+        if (Surface(bi, ri, ri->RGBFormat, &s) && s.Bpp != 1 &&
+            PlanarBands(bi, board, &s, &p, cim, dx, dy, w, h, mask)) {
+            board->AccelPending = 1;
+            board->HwPlanar++;
+            if (board->InSoftware || board->Opt.Sync)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
+    }
+    if (board)
+        board->SwPlanar++;
     SOFTWARE_ENTER(board);
     bi->BlitPlanar2DirectDefault(bi, bm, ri, cim, sx, sy, dx, dy, w, h, minterm, mask);
     SOFTWARE_LEAVE(board);
@@ -321,6 +602,13 @@ BOOL EgInitAcceleration(struct BoardInfo *bi)
     }
     board->AccelReady = 1;
     board->AccelPending = 0;
+    if (!board->PlanarBuf) {
+        struct ExecBase *SysBase = bi->ExecBase;
+        board->PlanarBufSize = 65536;
+        board->PlanarBuf = AllocMem(board->PlanarBufSize, MEMF_FAST | MEMF_PUBLIC);
+        if (!board->PlanarBuf)
+            board->PlanarBuf = AllocMem(board->PlanarBufSize, MEMF_ANY | MEMF_PUBLIC);
+    }
     board->FreeCardMemDefault = bi->FreeCardMem;
     bi->FreeCardMem = EgFreeCardMemHook;
     bi->FillRect = EgFillRect;

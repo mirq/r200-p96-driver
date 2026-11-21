@@ -282,6 +282,7 @@ extern int evergreen_solid_ps(RADEONChipFamily ChipSet, uint32_t* ps);
 
 extern int evergreen_copy_vs(RADEONChipFamily ChipSet, uint32_t* vs);
 extern int evergreen_copy_ps(RADEONChipFamily ChipSet, uint32_t* ps);
+extern int evergreen_expand_ps(RADEONChipFamily ChipSet, uint32_t* ps);
 
 extern int evergreen_xv_vs(RADEONChipFamily ChipSet, uint32_t* shader);
 extern int evergreen_xv_ps(RADEONChipFamily ChipSet, uint32_t* shader);

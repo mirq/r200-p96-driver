@@ -62,7 +62,7 @@ CHIP_SOURCES := \
 	src/chip/runtime_shim.c
 
 TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egdma egrom egpost egmode egcp eg2d eg3ddemo egstate)
-P96_TOOLS := p96screen rtgpresent wbmode
+P96_TOOLS := p96screen rtgpresent wbmode p2ctest
 P96_TOOL_BINARIES := $(addprefix $(BUILD)/tools/,$(P96_TOOLS))
 ICON_TOOLTYPES := BOARDTYPE=Prometheus
 TOOL_COMMON := tools/tool_env.c tools/eg_setup.c
@@ -157,6 +157,11 @@ $(BUILD)/tools/p96screen: tools/p96screen.c include/libraries/Picasso96.h
 	@mkdir -p $(dir $@)
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -m68020-60 -noixemul \
 		-Iinclude $< -lamiga -o $@
+
+# from Radeon9200 (r200-p96-driver): planar-to-chunky check, driver-neutral
+$(BUILD)/tools/p2ctest: tools/p2ctest.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu99 -O2 -Wall -m68020-60 -noixemul -Iinclude $< -lamiga -o $@
 
 $(BUILD)/tools/rtgpresent: tools/rtgpresent.c
 	@mkdir -p $(dir $@)
