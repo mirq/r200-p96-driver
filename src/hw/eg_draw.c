@@ -126,7 +126,7 @@ void eg_draw_invalidate(struct EgDraw *d)
 {
     ((struct radeon_accel_state *)d->State)->XInited3D = 0;
     d->Pipe = 0;
-    d->RtBase = d->TexBase = ~0UL;
+    d->RtBase = d->TexBase = 0xffffffffUL;
     d->ConstGpu = 0;
     d->CbDirty = 1;
 }
@@ -199,7 +199,7 @@ static void Begin(struct EgDraw *d)
         evergreen_set_screen_scissor(info, 0, 0, 16384, 16384);
         evergreen_set_window_scissor(info, 0, 0, 16384, 16384);
         d->Pipe = 0;
-        d->RtBase = d->TexBase = ~0UL;
+        d->RtBase = d->TexBase = 0xffffffffUL;
         d->ConstGpu = 0;
     }
 }

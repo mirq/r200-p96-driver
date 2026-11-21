@@ -136,6 +136,8 @@ tools: $(TOOL_BINARIES) $(P96_TOOL_BINARIES)
 # here from linux-firmware and never committed (.gitignore).
 FIRMWARE ?= /lib/firmware/radeon
 src/hw/eg_ucode.c: tools/mkucode.py
+	@test -f $(FIRMWARE)/CEDAR_pfp.bin -o -f $(FIRMWARE)/CEDAR_pfp.bin.zst || \
+		{ echo "CEDAR microcode not found in $(FIRMWARE) (linux-firmware radeon/)"; exit 1; }
 	@mkdir -p build/firmware
 	for f in CEDAR_pfp CEDAR_me; do \
 		if [ -f $(FIRMWARE)/$$f.bin ]; then cp $(FIRMWARE)/$$f.bin build/firmware/; \
@@ -238,6 +240,34 @@ dist: all promlib
 
 deploy: dist
 	$(PYTHON) tools/amiga.py deploy $(BUILD)/dist evg
+
+# Release archive: Install script, chip + card + library, monitor icon,
+# diagnostic tools and documentation (always the release build).
+PACKAGE_NAME := Evergreen
+PACKAGE_VERSION := 1.0
+PACKAGE_DIR := build/package/$(PACKAGE_NAME)
+
+package:
+	$(MAKE) DEBUG= all promlib
+	rm -rf build/package
+	mkdir -p $(PACKAGE_DIR)/Libs/Picasso96 $(PACKAGE_DIR)/Devs/Monitors \
+		$(PACKAGE_DIR)/C $(PACKAGE_DIR)/Docs
+	cp dist/Install $(PACKAGE_DIR)/Install
+	cp build/Evergreen.chip build/Prometheus.card $(PACKAGE_DIR)/Libs/Picasso96/
+	cp build/prometheus.library $(PACKAGE_DIR)/Libs/
+	cp $(patsubst build-debug/%,build/%,$(TOOL_BINARIES) $(P96_TOOL_BINARIES)) \
+		$(PACKAGE_DIR)/C/
+	$(PYTHON) tools/make_card_icon.py \
+		$(PACKAGE_DIR)/Devs/Monitors/Evergreen.info BOARDTYPE=Prometheus
+	cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.txt RADEON_MICROCODE_LICENSE.txt \
+		docs/*.md $(PACKAGE_DIR)/Docs/
+	rm -f build/$(PACKAGE_NAME)-$(PACKAGE_VERSION).lha \
+		build/$(PACKAGE_NAME)-$(PACKAGE_VERSION).zip
+	-cd build/package && lha a ../$(PACKAGE_NAME)-$(PACKAGE_VERSION).lha \
+		$(PACKAGE_NAME) >/dev/null 2>&1 || rm -f ../$(PACKAGE_NAME)-$(PACKAGE_VERSION).lha
+	cd build/package && $(PYTHON) -c "import shutil; \
+		shutil.make_archive('../$(PACKAGE_NAME)-$(PACKAGE_VERSION)', 'zip', '.', '$(PACKAGE_NAME)')"
+	@ls -1 build/$(PACKAGE_NAME)-$(PACKAGE_VERSION).*
 
 -include $(CHIP_OBJECTS:.o=.d) $(TOOL_HW_OBJECTS:.o=.d) \
 	$(TOOL_COMMON_OBJECTS:.o=.d) $(CARD_OBJECTS:.o=.d)

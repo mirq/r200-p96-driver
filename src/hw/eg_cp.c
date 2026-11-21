@@ -217,7 +217,7 @@ static ULONG ReadPtr(struct EgCp *cp)
 
 BOOL eg_cp_begin(struct EgCp *cp, ULONG n)
 {
-    ULONG tries = 0, last = ~0UL;
+    ULONG tries = 0, last = 0xffffffffUL;
 
     if (cp->Dead || n + 16 >= cp->RingDw)
         return FALSE;
@@ -309,7 +309,7 @@ BOOL eg_cp_fence_done(struct EgCp *cp, ULONG seq)
 
 BOOL eg_cp_wait(struct EgCp *cp, ULONG seq)
 {
-    ULONG tries = 0, lastR = ~0UL;
+    ULONG tries = 0, lastR = 0xffffffffUL;
 
     for (;;) {
         ULONG r;

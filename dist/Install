@@ -1,0 +1,57 @@
+.KEY TARGET
+.BRA {
+.KET }
+.DEF TARGET "SYS:"
+; Install Evergreen.chip, Prometheus.card 7.604 and prometheus.library 4.7
+; (Picasso96, Prometheus
+; or Firebird PCI bridge with an AMD Radeon HD 5450 (Evergreen/Cedar)).
+;
+;   Execute Install                 install to SYS:
+;   Execute Install TARGET=RAM:t/   trial run into another directory
+;
+; The current prometheus.library, Prometheus.card and Evergreen.chip are
+; kept as .previous copies. Startup files are never changed: the lines to
+; add are printed.
+; Run it from the directory this script is in.
+
+If NOT EXISTS Libs/Picasso96/Evergreen.chip
+  Echo "Run Install from the archive directory (Libs/Picasso96 not found)."
+  Quit 20
+EndIf
+If NOT EXISTS {TARGET}Libs
+  MakeDir {TARGET}Libs
+EndIf
+If NOT EXISTS {TARGET}Libs/Picasso96
+  MakeDir {TARGET}Libs/Picasso96
+EndIf
+
+; keep the pair that is installed now
+If EXISTS {TARGET}Libs/Picasso96/Prometheus.card
+  Copy {TARGET}Libs/Picasso96/Prometheus.card TO {TARGET}Libs/Picasso96/Prometheus.card.previous CLONE QUIET
+  Echo "Saved Libs/Picasso96/Prometheus.card.previous"
+EndIf
+If EXISTS {TARGET}Libs/prometheus.library
+  Copy {TARGET}Libs/prometheus.library TO {TARGET}Libs/prometheus.library.previous CLONE QUIET
+  Echo "Saved Libs/prometheus.library.previous"
+EndIf
+If EXISTS {TARGET}Libs/Picasso96/Evergreen.chip
+  Copy {TARGET}Libs/Picasso96/Evergreen.chip TO {TARGET}Libs/Picasso96/Evergreen.chip.previous CLONE QUIET
+  Echo "Saved Libs/Picasso96/Evergreen.chip.previous"
+EndIf
+
+Copy Libs/Picasso96/Evergreen.chip Libs/Picasso96/Prometheus.card TO {TARGET}Libs/Picasso96/ CLONE QUIET
+Copy Libs/prometheus.library TO {TARGET}Libs/ CLONE QUIET
+Version {TARGET}Libs/prometheus.library
+Version {TARGET}Libs/Picasso96/Prometheus.card
+Version {TARGET}Libs/Picasso96/Evergreen.chip
+
+Echo ""
+Echo "Installed. The Prometheus monitor in DEVS:Monitors (from Picasso96)"
+Echo "now finds the Radeon; ToolTypes are listed in docs/02-install.md."
+Echo "Your startup files were not changed. A normal Workbench boot needs,"
+Echo "after the Mount line, for example:"
+Echo "    C:LoadMonDrvs        (or: DEVS:Monitors/Prometheus)"
+Echo "    C:IPrefs"
+Echo "    C:LoadWB"
+Echo "    EndCLI >NIL:"
+Echo "Undo: copy the .previous files back over their names."

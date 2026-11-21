@@ -1,0 +1,57 @@
+name: Evergreen CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Same pinned m68k-amigaos GCC 6.5.0b image as the sibling drivers.
+    container: stefanreinauer/amiga-gcc:gcc-v6.5.0b-20251124@sha256:11b06254ed512d9a8f65fb13eeb723d5e33cacc1880b80df9f63c29e95fc879a
+    env:
+      CROSS: m68k-amigaos-
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Mark git directory as safe
+        run: git config --global --add safe.directory '*'
+
+      - name: Host tools
+        run: |
+          apt-get update && apt-get install -y gcc python3 jlha-utils curl
+
+      # AMD's CEDAR microcode (binary-only licence): fetched, never committed
+      - name: Radeon microcode
+        run: |
+          mkdir -p firmware
+          for f in CEDAR_pfp.bin CEDAR_me.bin; do
+            curl -fsSL -o firmware/$f \
+              "https://sources.debian.org/data/non-free-firmware/f/firmware-nonfree/20250410-2/radeon/$f"
+          done
+
+      - name: Host unit tests (AtomBIOS trace test skipped without roms/)
+        run: make FIRMWARE=firmware test
+
+      - name: Debug build
+        run: make FIRMWARE=firmware DEBUG=1 all
+
+      - name: Release build and package
+        run: make FIRMWARE=firmware package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evergreen
+          path: |
+            build/Evergreen-*.lha
+            build/Evergreen-*.zip
+            build/Evergreen.chip
+            build/Prometheus.card
+            build/prometheus.library
+            build-debug/Evergreen.chip
+          if-no-files-found: error

@@ -636,7 +636,7 @@ void eg_pll_compute(const struct EgPll *pll, ULONG freq, ULONG *dot_clock_p,
     ReduceRatio(&nom, &den, fb_div_min, post_div_min);
 
     post_div_best = post_div_max;
-    diff_best = ~0UL;
+    diff_best = 0xffffffffUL;
     for (post_div = post_div_min; post_div <= post_div_max; ++post_div) {
         ULONG diff, got;
         FbRefDiv(nom, den, post_div, fb_div_max, ref_div_max, &fb_div, &ref_div);
