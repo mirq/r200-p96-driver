@@ -60,7 +60,7 @@ CHIP_SOURCES := \
 	src/chip/debug.c \
 	src/chip/runtime_shim.c
 
-TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egrom egpost egmode egcp eg2d egstate)
+TOOLS := $(filter $(patsubst tools/%.c,%,$(wildcard tools/eg*.c)),egprobe egdma egrom egpost egmode egcp eg2d egstate)
 P96_TOOLS := p96screen rtgpresent wbmode
 P96_TOOL_BINARIES := $(addprefix $(BUILD)/tools/,$(P96_TOOLS))
 ICON_TOOLTYPES := BOARDTYPE=Prometheus
@@ -141,6 +141,10 @@ src/hw/eg_ucode.c: tools/mkucode.py
 		if [ -f $(FIRMWARE)/$$f.bin ]; then cp $(FIRMWARE)/$$f.bin build/firmware/; \
 		else zstd -qdcf $(FIRMWARE)/$$f.bin.zst > build/firmware/$$f.bin; fi; done
 	$(PYTHON) tools/mkucode.py build/firmware $@
+
+$(BUILD)/tools/egdma: tools/egdma.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu99 -O2 -Wall -m68020-60 -noixemul $(PROM_INC) $< -lamiga -o $@
 
 $(BUILD)/tools/egprobe: tools/egprobe.c
 	@mkdir -p $(dir $@)

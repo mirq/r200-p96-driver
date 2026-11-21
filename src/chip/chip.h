@@ -71,6 +71,8 @@ struct EgBoard {
     UBYTE Conn;           /* connector index in Disp */
     UBYTE TimingValid, DisplayOn, SwitchOn, Dpms;
     UBYTE Initialized, AccelReady, AccelPending, ModeSet;
+    UBYTE InSoftware;     /* inside an rtg.library software routine */
+    UBYTE Pad3[3];
     ULONG LastFence;
     ULONG CursorOffset;
     ULONG CursorColors[3];

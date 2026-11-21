@@ -87,6 +87,8 @@ static void ASM EgFillRect(__REGA0(struct BoardInfo *bi),
         eg_draw_fill(&board->Draw, &s, x, y, w, h, pen, 0xCC)) {
         board->AccelPending = 1;
         board->HwFills++;
+        if (board->InSoftware)
+            EgIdle(board);
         return;
     }
     EgIdle(board);
@@ -108,6 +110,8 @@ static void ASM EgInvertRect(__REGA0(struct BoardInfo *bi),
         eg_draw_fill(&board->Draw, &s, x, y, w, h, 0, 0x55)) {
         board->AccelPending = 1;
         board->HwFills++;
+        if (board->InSoftware)
+            EgIdle(board);
         return;
     }
     EgIdle(board);
@@ -128,6 +132,8 @@ static void ASM EgBlitRect(__REGA0(struct BoardInfo *bi),
         eg_draw_copy(&board->Draw, &s, sx, sy, &s, dx, dy, w, h, 0xCC)) {
         board->AccelPending = 1;
         board->HwBlits++;
+        if (board->InSoftware)
+            EgIdle(board);
         return;
     }
     EgIdle(board);
@@ -154,6 +160,8 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
                      eg_minterm_rop3(opCode))) {
         board->AccelPending = 1;
         board->HwBlits++;
+        if (board->InSoftware)
+            EgIdle(board);
         return;
     }
     EgIdle(board);
@@ -161,6 +169,79 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
         board->SwBlits++;
     bi->BlitRectNoMaskCompleteDefault(bi, sri, dri, sx, sy, dx, dy, w, h,
                                       opCode, format);
+}
+
+/*
+ * Software routines rtg.library runs itself (templates, patterns, lines,
+ * planar conversion) may call FillRect and friends and then write pixels
+ * with the CPU straight away. While one runs, every engine operation waits
+ * for completion, so the CPU never races the engine (seen as a wiped JAM2
+ * template background, 2026-11-21).
+ */
+#define SOFTWARE_ENTER(board) do { EgIdle(board); if (board) board->InSoftware = 1; } while (0)
+#define SOFTWARE_LEAVE(board) do { if (board) board->InSoftware = 0; } while (0)
+
+static void ASM EgBlitTemplate(__REGA0(struct BoardInfo *bi),
+                               __REGA1(struct RenderInfo *ri),
+                               __REGA2(struct Template *t), __REGD0(WORD x),
+                               __REGD1(WORD y), __REGD2(WORD w), __REGD3(WORD h),
+                               __REGD4(UBYTE mask), __REGD7(RGBFTYPE format))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    SOFTWARE_ENTER(board);
+    bi->BlitTemplateDefault(bi, ri, t, x, y, w, h, mask, format);
+    SOFTWARE_LEAVE(board);
+}
+
+static void ASM EgBlitPattern(__REGA0(struct BoardInfo *bi),
+                              __REGA1(struct RenderInfo *ri),
+                              __REGA2(struct Pattern *p), __REGD0(WORD x),
+                              __REGD1(WORD y), __REGD2(WORD w), __REGD3(WORD h),
+                              __REGD4(UBYTE mask), __REGD7(RGBFTYPE format))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    SOFTWARE_ENTER(board);
+    bi->BlitPatternDefault(bi, ri, p, x, y, w, h, mask, format);
+    SOFTWARE_LEAVE(board);
+}
+
+static void ASM EgDrawLine(__REGA0(struct BoardInfo *bi),
+                           __REGA1(struct RenderInfo *ri), __REGA2(struct Line *l),
+                           __REGD0(UBYTE mask), __REGD7(RGBFTYPE format))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    SOFTWARE_ENTER(board);
+    bi->DrawLineDefault(bi, ri, l, mask, format);
+    SOFTWARE_LEAVE(board);
+}
+
+static void ASM EgBlitPlanar2Chunky(__REGA0(struct BoardInfo *bi),
+                                    __REGA1(struct BitMap *bm),
+                                    __REGA2(struct RenderInfo *ri),
+                                    __REGD0(SHORT sx), __REGD1(SHORT sy),
+                                    __REGD2(SHORT dx), __REGD3(SHORT dy),
+                                    __REGD4(SHORT w), __REGD5(SHORT h),
+                                    __REGD6(UBYTE minterm), __REGD7(UBYTE mask))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    SOFTWARE_ENTER(board);
+    bi->BlitPlanar2ChunkyDefault(bi, bm, ri, sx, sy, dx, dy, w, h, minterm, mask);
+    SOFTWARE_LEAVE(board);
+}
+
+static void ASM EgBlitPlanar2Direct(__REGA0(struct BoardInfo *bi),
+                                    __REGA1(struct BitMap *bm),
+                                    __REGA2(struct RenderInfo *ri),
+                                    __REGA3(struct ColorIndexMapping *cim),
+                                    __REGD0(SHORT sx), __REGD1(SHORT sy),
+                                    __REGD2(SHORT dx), __REGD3(SHORT dy),
+                                    __REGD4(SHORT w), __REGD5(SHORT h),
+                                    __REGD6(UBYTE minterm), __REGD7(UBYTE mask))
+{
+    struct EgBoard *board = EgGetBoard(bi);
+    SOFTWARE_ENTER(board);
+    bi->BlitPlanar2DirectDefault(bi, bm, ri, cim, sx, sy, dx, dy, w, h, minterm, mask);
+    SOFTWARE_LEAVE(board);
 }
 
 static void ASM EgWaitBlitter(__REGA0(struct BoardInfo *bi))
@@ -202,6 +283,11 @@ BOOL EgInitAcceleration(struct BoardInfo *bi)
     bi->BlitRect = EgBlitRect;
     bi->BlitRectNoMaskComplete = EgBlitRectNoMaskComplete;
     bi->WaitBlitter = EgWaitBlitter;
+    bi->BlitTemplate = EgBlitTemplate;
+    bi->BlitPattern = EgBlitPattern;
+    bi->DrawLine = EgDrawLine;
+    bi->BlitPlanar2Chunky = EgBlitPlanar2Chunky;
+    bi->BlitPlanar2Direct = EgBlitPlanar2Direct;
     bi->Flags |= BIF_BLITTER;
     eg_log(hw, "evergreen: acceleration on (3D engine, ring at %08lx)\n",
            (unsigned long)(priv + EG_PRIV_RING));
