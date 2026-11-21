@@ -200,3 +200,32 @@ user.
 All pictures right. egmode draws at VRAM offset 0, where Picasso96 keeps the
 front screen: run it without a Workbench, or the Workbench title-bar clock
 redraws into the test picture (a strip at the top).
+
+## Planar and template acceleration (2026-11-21)
+
+Compared with Radeon9200.chip: the same Picasso96 hooks, but templates,
+patterns, lines and planar blits were all software here. HippoPlayer's
+scope windows are planar bitmaps blitted onto the screen every frame
+(`BlitPlanar2Chunky` / `BlitPlanar2Direct`). Now both planar hooks and
+`BlitTemplate` go through a 1-bit texture expanded by a pixel shader
+(docs/04-endianness.md). `p2ctest` (from Radeon9200) 330x64 through a
+window, ms per blit, software -> engine:
+
+| Data planes | 8-bit screen | 16-bit screen |
+|---|---|---|
+| 1 | 18.4 -> 3.6 | 23.4 -> 3.2 |
+| 2 | 20.1 -> 6.6 | 25.3 -> 9.7 |
+| 3 | 21.6 -> 9.5 | software (7 passes do not pay) |
+| 5 | 24.9 -> 15.4 | software |
+| 8 | 17.8 (software) | software |
+
+Plane rows are copied from Chip RAM to a 64 KB Fast RAM buffer once per
+blit (byte reads from Chip RAM cost ~1/3 of the time). An engine operation
+has a fixed cost of ~260 us (ring and stream writes over the bus, syncs),
+so templates go to the engine only from 384 pixels (JAM2) / 1024 pixels
+(JAM1, COMPLEMENT): 64x8 JAM2 430 -> 270 us; short text stays in
+rtg.library (~60-240 us). ToolTypes `PLANAR=NO`, `TEXT=NO` turn them off.
+`BlitPattern` and `DrawLine` remain software.
+
+One boot hung before the A314 daemon started (before any driver code ran);
+a power cycle through the smart socket recovered it.

@@ -149,6 +149,7 @@ void eg_draw_invalidate(struct EgDraw *d)
     d->Pipe = 0;
     d->RtBase = d->TexBase = 0xffffffffUL;
     d->ConstGpu = 0;
+    d->ExpGpu = 0;
     d->CbDirty = 1;
 }
 
@@ -222,6 +223,7 @@ static void Begin(struct EgDraw *d)
         d->Pipe = 0;
         d->RtBase = d->TexBase = 0xffffffffUL;
         d->ConstGpu = 0;
+        d->ExpGpu = 0;
     }
 }
 
@@ -412,6 +414,7 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
         END_BATCH();
         d->ConstGpu = cgpu;
+        d->ExpGpu = 0;
         d->ConstPen = pen;
         d->ConstBpp = s->Bpp;
         d->ConstGen = d->StreamGen;
@@ -589,40 +592,41 @@ BOOL eg_draw_expand(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         return FALSE;
     Begin(d);
     Shaders(d, 3);
-    if (d->CbDirty) {
-        BEGIN_BATCH(7);
-        PACK3(IT_SURFACE_SYNC, 4);
-        E32(CB_ACTION_ENA_bit | CB0_DEST_BASE_ENA_bit);
-        E32(0xffffffffUL);
-        E32(0);
-        E32(10);
-        END_BATCH();
-        d->CbDirty = 0;
-    }
+    /* the texture is CPU-written: no colour buffer flush needed here */
     MonoTexture(d, mono, pitchBits, texW, texH);
     Target(d, base, pitch, rows, s->Bpp, rop3);
-    /* constants: C0 = fg - bg, C1 = bg, C2.x = kill threshold */
-    PenFields(fg, s->Bpp, ff, bits);
-    PenFields(bg, s->Bpp, bf, bits);
-    c = Stream(d, 256, &cgpu);
-    for (k = 0; k < 4; ++k) {
-        c[k] = eg_swap32(UnormF((LONG)ff[k] - (LONG)bf[k], bits[k]));
-        c[4 + k] = eg_swap32(UnormF((LONG)bf[k], bits[k]));
-        c[8 + k] = 0;
+    /* constants: C0 = fg - bg, C1 = bg, C2.x = kill threshold; kept while
+     * the pens, mode and target depth stay the same (text runs) */
+    if (!d->ExpGpu || d->ExpFg != fg || d->ExpBg != bg || d->ExpBpp != s->Bpp ||
+        d->ExpTransp != (UBYTE)transparent || d->ExpGen != d->StreamGen) {
+        PenFields(fg, s->Bpp, ff, bits);
+        PenFields(bg, s->Bpp, bf, bits);
+        c = Stream(d, 256, &cgpu);
+        for (k = 0; k < 4; ++k) {
+            c[k] = eg_swap32(UnormF((LONG)ff[k] - (LONG)bf[k], bits[k]));
+            c[4 + k] = eg_swap32(UnormF((LONG)bf[k], bits[k]));
+            c[8 + k] = 0;
+        }
+        if (s->Bpp == 2)
+            c[3] = 0, c[7] = eg_swap32(0x3f800000UL);
+        c[8] = eg_swap32(transparent ? 0x3f000000UL : 0xbf800000UL);
+        BEGIN_BATCH(7 + 3 + 3);
+        PACK3(IT_SURFACE_SYNC, 4);
+        E32(SH_ACTION_ENA_bit);
+        E32(1);
+        E32(cgpu >> 8);
+        E32(10);
+        EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
+        EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
+        END_BATCH();
+        d->ConstGpu = 0;         /* the fill's constants are no longer bound */
+        d->ExpGpu = cgpu;
+        d->ExpFg = fg;
+        d->ExpBg = bg;
+        d->ExpBpp = s->Bpp;
+        d->ExpTransp = (UBYTE)transparent;
+        d->ExpGen = d->StreamGen;
     }
-    if (s->Bpp == 2)
-        c[3] = 0, c[7] = eg_swap32(0x3f800000UL);
-    c[8] = eg_swap32(transparent ? 0x3f000000UL : 0xbf800000UL);
-    BEGIN_BATCH(7 + 3 + 3);
-    PACK3(IT_SURFACE_SYNC, 4);
-    E32(SH_ACTION_ENA_bit);
-    E32(1);
-    E32(cgpu >> 8);
-    E32(10);
-    EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
-    EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
-    END_BATCH();
-    d->ConstGpu = 0;             /* the fill's cached pen constants are gone */
     dx = (LONG)(xoff + x);
     dy = y + yoff;
     v = Stream(d, 48, &vgpu);

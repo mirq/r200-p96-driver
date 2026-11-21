@@ -40,6 +40,8 @@ struct EgDraw {
     UBYTE ConstBpp, Pad3[3];
     ULONG StreamGen;        /* bumped when the stream area wraps */
     ULONG MonoEndian;       /* SQ_TEX ENDIAN_SWAP for 1-bit textures */
+    ULONG ExpGpu, ExpFg, ExpBg, ExpGen;  /* expand constants bound now (ExpGpu 0: none) */
+    UBYTE ExpBpp, ExpTransp, Pad4[2];
     UBYTE InfoMem[64];
     UBYTE StateMem[160];
 };

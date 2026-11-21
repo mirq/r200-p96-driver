@@ -10,6 +10,7 @@
  * (docs/04-endianness.md). A dead ring switches the board to software.
  */
 #include <proto/exec.h>
+#include <graphics/rastport.h>   /* JAM2, COMPLEMENT, INVERSVID */
 
 #include "chip.h"
 #include "eg_layout.h"
@@ -226,6 +227,63 @@ static void ASM EgBlitRectNoMaskComplete(__REGA0(struct BoardInfo *bi),
 #define SOFTWARE_ENTER(board) do { EgIdle(board); if (board) board->InSoftware = 1; } while (0)
 #define SOFTWARE_LEAVE(board) do { if (board) board->InSoftware = 0; } while (0)
 
+/*
+ * Text and other 1-bit templates through the same expansion as the planar
+ * path: the template rows go up as a 1-bit texture (bit-reversed, 64-byte
+ * pitch), the shader picks fg/bg or kills the pixel. JAM1 = transparent,
+ * JAM2 = opaque, COMPLEMENT = transparent XOR with all ones (RGB only at
+ * 32 bits, as rtg.library), INVERSVID inverts the bits on upload. A partial
+ * plane mask at 8 bits stays in software (no per-bit write mask).
+ */
+static BOOL TemplateDraw(struct BoardInfo *bi, struct EgBoard *board,
+                         const struct EgSurf *s, const struct Template *t,
+                         WORD x, WORD y, WORD w, WORD h)
+{
+    ULONG lo = (ULONG)bi->MemoryBase, hi = lo + bi->MemorySize;
+    ULONG mem = (ULONG)t->Memory, off = t->XOffset, nb, pitch, band, gpu;
+    UBYTE mode = t->DrawMode, flip = (mode & INVERSVID) ? 0xff : 0;
+    ULONG fg = t->FgPen, bg = t->BgPen, rop = 0xCC;
+    BOOL transparent = !(mode & JAM2);
+    WORD y0;
+
+    if (!mem || (mem >= lo && mem < hi) || t->BytesPerRow <= 0 || w <= 0 || h <= 0)
+        return FALSE;
+    if (mode & COMPLEMENT) {
+        transparent = TRUE;
+        rop = 0x66;                                   /* S ^ D */
+        fg = s->Bpp == 1 ? 0xff : s->Bpp == 2 ? 0xffff : 0x00ffffffUL;
+        bg = 0;
+    }
+    mem += off >> 3;
+    off &= 7;
+    nb = (off + (UWORD)w + 7) >> 3;
+    pitch = (nb + 63) & ~63UL;
+    band = 65536UL / pitch;
+    for (y0 = 0; y0 < h; y0 += (WORD)band) {
+        WORD bh = (WORD)((ULONG)(h - y0) < band ? (ULONG)(h - y0) : band), r;
+        volatile ULONG *m = (volatile ULONG *)eg_draw_upload(&board->Draw,
+                                                             pitch * (ULONG)bh, &gpu);
+        if (!m)
+            return FALSE;
+        for (r = 0; r < bh; ++r) {
+            const UBYTE *src = (const UBYTE *)mem + (ULONG)(y0 + r) * (UWORD)t->BytesPerRow;
+            volatile ULONG *d = m + (ULONG)r * (pitch >> 2);
+            ULONG i;
+            for (i = 0; i < nb; i += 4) {
+                ULONG v = 0, b;
+                for (b = 0; b < 4; ++b)
+                    v = (v << 8) | (i + b < nb ? eg_bitrev[(UBYTE)(src[i + b] ^ flip)] : 0);
+                d[i >> 2] = v;
+            }
+        }
+        if (!eg_draw_expand(&board->Draw, s, x, (WORD)(y + y0), w, bh, gpu, pitch * 8,
+                            off + (UWORD)w, (ULONG)bh, (WORD)off, 0, fg, bg,
+                            transparent, (UBYTE)rop))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static void ASM EgBlitTemplate(__REGA0(struct BoardInfo *bi),
                                __REGA1(struct RenderInfo *ri),
                                __REGA2(struct Template *t), __REGD0(WORD x),
@@ -233,6 +291,28 @@ static void ASM EgBlitTemplate(__REGA0(struct BoardInfo *bi),
                                __REGD4(UBYTE mask), __REGD7(RGBFTYPE format))
 {
     struct EgBoard *board = EgGetBoard(bi);
+    struct EgSurf s;
+
+    /* measured 2026-11-21, ticks per 4096 calls, software -> engine:
+     * 8x8 JAM2 14 -> 48, 64x8 JAM2 88 -> 54, "P96Speed" JAM1 50 -> 64.
+     * An engine operation costs ~260 us fixed; rtg.library ~0.84 us/pixel
+     * for JAM2, ~0.45 for JAM1: the engine from 384 / 1024 pixels */
+    if (board && t && !board->Opt.NoTemplate &&
+        (ULONG)w * (ULONG)h >= (((t->DrawMode & (JAM2 | COMPLEMENT)) == JAM2) ? 384UL : 1024UL) &&
+        Take(bi, board)) {
+        board->AccelPending = 1;
+        if (Surface(bi, ri, format, &s) && (mask == 0xff || s.Bpp != 1) &&
+            TemplateDraw(bi, board, &s, t, x, y, w, h)) {
+            board->HwTemplates++;
+            if (board->InSoftware || board->Opt.Sync)
+                EgIdle(board);
+            Give(bi, board);
+            return;
+        }
+        Give(bi, board);
+    }
+    if (board)
+        board->SwTemplates++;
     SOFTWARE_ENTER(board);
     bi->BlitTemplateDefault(bi, ri, t, x, y, w, h, mask, format);
     SOFTWARE_LEAVE(board);

@@ -82,6 +82,7 @@ static void ParseOptions(struct EgOptions *opt, char **toolTypes)
     opt->SmallFill = 0;
     opt->Sync = 0;
     opt->NoPlanar = 0;
+    opt->NoTemplate = 0;
     if ((v = Option(toolTypes, "PCFORMATS=")) && Upper(v[0]) == 'Y')
         opt->PcFormats = 1;
     if ((v = Option(toolTypes, "OUTPUT="))) {
@@ -99,6 +100,8 @@ static void ParseOptions(struct EgOptions *opt, char **toolTypes)
     if ((v = Option(toolTypes, "RESERVEVRAM=")) && Number(v) >= 1 &&
         Number(v) <= 192)
         opt->Reserve3D = Number(v) << 20;
+    if ((v = Option(toolTypes, "TEXT=")) && Upper(v[0]) == 'N')
+        opt->NoTemplate = 1;
     if ((v = Option(toolTypes, "PLANAR=")) && Upper(v[0]) == 'N')
         opt->NoPlanar = 1;
     if ((v = Option(toolTypes, "SYNC=")) && Upper(v[0]) == 'Y')

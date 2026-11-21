@@ -47,6 +47,8 @@ struct EgOptions {
     UWORD SmallFill;     /* SMALLFILL=<pixels>: smaller fills in software */
     UBYTE Sync;          /* SYNC=YES: every engine operation completes before returning */
     UBYTE NoPlanar;      /* PLANAR=NO: planar blits in software */
+    UBYTE NoTemplate;    /* TEXT=NO: templates (text) in software */
+    UBYTE Pad[3];
 };
 
 /* Per-board state; bi->ChipData[0] holds the pointer (P96 callbacks get no
@@ -80,7 +82,7 @@ struct EgBoard {
     ULONG CursorOffset;
     ULONG CursorColors[3];
     UBYTE CursorReady, CursorVisible, Pad2[2];
-    ULONG HwFills, SwFills, HwBlits, SwBlits, HwPlanar, SwPlanar;
+    ULONG HwFills, SwFills, HwBlits, SwBlits, HwPlanar, SwPlanar, HwTemplates, SwTemplates;
     UBYTE *PlanarBuf;       /* Fast RAM copy of planar rows (chip RAM reads are slow) */
     ULONG PlanarBufSize;
     BOOL ASM (*FreeCardMemDefault)(__REGA0(struct BoardInfo *), __REGA1(APTR));
