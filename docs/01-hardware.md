@@ -86,8 +86,12 @@ The phone camera's HDR mode lifts blacks to grey and flattens smooth
 gradients: use stepped patterns for photo checks.
 
 DVI/HDMI: transmitters initialised (UNIPHYTransmitterControl INIT) without
-errors; nothing attached, so HPD senses no and DDC gets no answer. Picture
-test pending a DVI display.
+errors; nothing attached, so HPD senses no and DDC gets no answer.
+`egmode OUT=DVI` / `OUT=HDMI` at 640x480x32: AdjustDisplayPll asks for 50.34
+MHz from the PLL for the digital encoders (twice the pixel clock, as on
+Linux), DIGxEncoderControl and UNIPHYTransmitterControl run without errors,
+the CRTC runs at 59.98 Hz. **Picture not yet seen: needs a DVI/HDMI display
+(test with the user).**
 
 ## Command processor (egcp, 2026-11-21)
 
@@ -142,3 +146,9 @@ runs, that one the first run after a boot. 16 and 32-bit never showed it.
 Rule for 3D clients: after waiting for a fence, the driver has flushed the
 HDP; anything else that reads engine output with the CPU must write
 `HDP_MEM_COHERENCY_FLUSH_CNTL` first.
+
+## Soak (2026-11-21, release build)
+
+Three reboots in a row, each: driver loaded through `eg-load`, p96screen
+test suite at 8 (twice), 16 and 32-bit, the 3D demo: every run passed
+(222/222/218/218 checks, 52/52 texels).
