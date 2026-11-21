@@ -20,6 +20,7 @@ struct EgCp {
     ULONG RingDw;           /* size in dwords (power of 2) */
     ULONG Wptr;             /* next dword to write */
     ULONG Committed;        /* last WPTR given to the CP */
+    ULONG LastRptr;         /* read pointer at the last check */
     volatile ULONG *Fence;  /* CPU pointer to the fence dword (VRAM) */
     ULONG FenceGpu;
     ULONG Seq;              /* last emitted fence */

@@ -221,9 +221,14 @@ BOOL eg_cp_begin(struct EgCp *cp, ULONG n)
 
     if (cp->Dead || n + 16 >= cp->RingDw)
         return FALSE;
+    /* free space as of the last read pointer we fetched: a register read
+     * costs ~2 us through the bridges, most packets fit without one */
+    if (((cp->LastRptr - cp->Wptr - 1) & (cp->RingDw - 1)) > n + 16)
+        return TRUE;
     for (;;) {
         ULONG r = ReadPtr(cp);
         ULONG used = (cp->Wptr - r) & (cp->RingDw - 1);
+        cp->LastRptr = r;
         if (cp->RingDw - used > n + 16)
             return TRUE;
         /* progress-based bound: give up after ~200 ms without movement */
@@ -435,6 +440,7 @@ BOOL eg_cp_init(struct EgCp *cp, struct EgHw *hw, ULONG ringOff,
     cp->RingGpu = hw->VramGpuBase + ringOff;
     cp->RingDw = ringBytes / 4;
     cp->Wptr = cp->Committed = 0;
+    cp->LastRptr = 0;
     cp->Fence = (volatile ULONG *)(hw->Vram + fenceOff);
     cp->FenceGpu = hw->VramGpuBase + fenceOff;
     cp->Seq = 0;

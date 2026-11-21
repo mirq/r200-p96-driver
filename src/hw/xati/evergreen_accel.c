@@ -1424,7 +1424,9 @@ void evergreen_finish_op(ScrnInfoPtr pScrn, int vtx_size)
 
     evergreen_draw_auto(pScrn, &draw_conf);
 
-    /* sync dst surface */
+    /* sync dst surface (Evergreen.chip: dst_size 0 = deferred to the next
+     * texture read or fence) */
+    if (accel_state->dst_size)
     evergreen_cp_set_surface_sync(pScrn, (CB_ACTION_ENA_bit | CB0_DEST_BASE_ENA_bit),
 				  accel_state->dst_size, 0,
 				  accel_state->dst_obj.bo, 0, accel_state->dst_obj.domain);

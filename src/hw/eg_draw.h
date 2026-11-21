@@ -29,7 +29,16 @@ struct EgDraw {
     ULONG TempOff, TempSize;/* GPU-only temporary surface */
     ULONG Ops;
     UBYTE Ready;
-    UBYTE Pad[3];
+    UBYTE Pipe;             /* 0 unknown, 1 solid, 2 copy */
+    UBYTE CbDirty;          /* colour buffer written since the last flush */
+    UBYTE Pad;
+    /* state cache (what the engine has now) */
+    ULONG RtBase, RtPitch, RtH;
+    UBYTE RtBpp, RtRop, TexBpp, Pad2;
+    ULONG TexBase, TexPitch, TexH;
+    ULONG ConstGpu, ConstPen, ConstGen;
+    UBYTE ConstBpp, Pad3[3];
+    ULONG StreamGen;        /* bumped when the stream area wraps */
     UBYTE InfoMem[64];
     UBYTE StateMem[160];
 };

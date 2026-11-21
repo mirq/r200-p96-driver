@@ -54,6 +54,8 @@ UBYTE eg_minterm_rop3(UBYTE m)
     return (UBYTE)((m & 0x0f) * 0x11);
 }
 
+void eg_draw_invalidate(struct EgDraw *d);
+
 static void WriteShaders(struct EgDraw *d, ULONG off)
 {
     uint32_t buf[128];
@@ -115,6 +117,7 @@ BOOL eg_draw_init(struct EgDraw *d, struct EgHw *hw, struct EgCp *cp,
         streamOff + streamSize > hw->ApertureLimit)
         return FALSE;
     WriteShaders(d, shaderOff);
+    eg_draw_invalidate(d);
     d->Ready = cp->Ready;
     return d->Ready;
 }
@@ -122,6 +125,10 @@ BOOL eg_draw_init(struct EgDraw *d, struct EgHw *hw, struct EgCp *cp,
 void eg_draw_invalidate(struct EgDraw *d)
 {
     ((struct radeon_accel_state *)d->State)->XInited3D = 0;
+    d->Pipe = 0;
+    d->RtBase = d->TexBase = ~0UL;
+    d->ConstGpu = 0;
+    d->CbDirty = 1;
 }
 
 /* space in the stream area (vertices, constants), 256-byte aligned */
@@ -133,16 +140,20 @@ static volatile ULONG *Stream(struct EgDraw *d, ULONG bytes, ULONG *gpu)
         /* wrap: everything that read the old contents must be done */
         eg_cp_idle(d->Cp);
         pos = 0;
+        d->StreamGen++;
     }
     d->StreamPos = pos + bytes;
     *gpu = d->Hw->VramGpuBase + d->StreamOff + pos;
     return (volatile ULONG *)(d->Hw->Vram + d->StreamOff + pos);
 }
 
-/* Place a rectangle of a surface on a 256-byte aligned base: returns the
- * base GPU address and the x bias in pixels; FALSE if it does not fit. */
+/* Place a surface for the engine: a 256-byte aligned base, the x bias of
+ * the surface start, its pitch in pixels and the rows the operation needs.
+ * The whole surface keeps one base (cached render target); a rectangle
+ * that does not fit next to the bias gets a base of its own. */
 static BOOL Place(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
-                  WORD w, WORD h, ULONG *base, ULONG *xoff, ULONG *pitch)
+                  WORD w, WORD h, ULONG *base, ULONG *xoff, LONG *yoff,
+                  ULONG *pitch, ULONG *rows)
 {
     ULONG a, p;
 
@@ -150,46 +161,76 @@ static BOOL Place(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
         w <= 0 || h <= 0 || x + w > s->Width || y + h > s->Height)
         return FALSE;
     p = s->BytesPerRow / s->Bpp;
+    if (p > 16384)
+        return FALSE;
+    *pitch = p;
+    a = s->Offset;
+    if ((a & 255UL) % s->Bpp == 0 &&
+        (a & 255UL) / s->Bpp + (ULONG)x + (ULONG)w <= p && (ULONG)y + h <= 8192) {
+        *base = d->Hw->VramGpuBase + (a & ~255UL);
+        *xoff = (a & 255UL) / s->Bpp;
+        *yoff = 0;
+        *rows = (ULONG)y + (ULONG)h;
+        /* round the surface height up so small changes keep the cache */
+        *rows = (*rows + 255UL) & ~255UL;
+        if (*rows > 8192)
+            *rows = 8192;
+        return TRUE;
+    }
     a = s->Offset + (ULONG)y * s->BytesPerRow + (ULONG)x * s->Bpp;
     *base = d->Hw->VramGpuBase + (a & ~255UL);
-    *xoff = (a & 255UL) / s->Bpp;
-    *pitch = p;
-    if ((a & 255UL) % s->Bpp || *xoff + (ULONG)w > p || p > 16384 ||
+    *xoff = (a & 255UL) / s->Bpp - (ULONG)x;    /* plus x gives the column */
+    *yoff = -(LONG)y;
+    *rows = (ULONG)h;
+    if ((a & 255UL) % s->Bpp || (a & 255UL) / s->Bpp + (ULONG)w > p ||
         (ULONG)h > 16384)
         return FALSE;
     return TRUE;
 }
 
-static void Scissors(RADEONInfoPtr info, int w, int h)
+static void Begin(struct EgDraw *d)
 {
-    evergreen_set_generic_scissor(info, 0, 0, w, h);
-    evergreen_set_screen_scissor(info, 0, 0, w, h);
-    evergreen_set_window_scissor(info, 0, 0, w, h);
+    RADEONInfoPtr info = Info(d);
+    struct radeon_accel_state *st = (struct radeon_accel_state *)d->State;
+
+    if (!st->XInited3D) {
+        evergreen_set_default_state(info);
+        evergreen_set_generic_scissor(info, 0, 0, 16384, 16384);
+        evergreen_set_screen_scissor(info, 0, 0, 16384, 16384);
+        evergreen_set_window_scissor(info, 0, 0, 16384, 16384);
+        d->Pipe = 0;
+        d->RtBase = d->TexBase = ~0UL;
+        d->ConstGpu = 0;
+    }
 }
 
-static void Target(RADEONInfoPtr info, ULONG base, ULONG pitch, ULONG h,
-                   UBYTE bpp, UBYTE rop3, BOOL swap)
+static void Target(struct EgDraw *d, ULONG base, ULONG pitch, ULONG h,
+                   UBYTE bpp, UBYTE rop3)
 {
+    RADEONInfoPtr info = Info(d);
     cb_config_t cb;
 
+    if (base == d->RtBase && pitch == d->RtPitch && h == d->RtH &&
+        bpp == d->RtBpp && rop3 == d->RtRop)
+        return;
     CLEAR(cb);
     cb.id = 0;
     cb.w = pitch;
     cb.h = h;
     cb.base = base;
+    /* pixels are 68k-native: 8-in-16 / 8-in-32 swap on the way to memory
+     * (texture fetches swap back, so copies keep the bytes) */
     if (bpp == 1) {
         cb.format = COLOR_8;
         cb.comp_swap = 3;
     } else if (bpp == 2) {
         cb.format = COLOR_5_6_5;
         cb.comp_swap = 2;
-        if (swap)
-            cb.endian = ENDIAN_8IN16;
+        cb.endian = ENDIAN_8IN16;
     } else {
         cb.format = COLOR_8_8_8_8;
         cb.comp_swap = 1;
-        if (swap)
-            cb.endian = ENDIAN_8IN32;
+        cb.endian = ENDIAN_8IN32;
     }
     cb.source_format = EXPORT_4C_16BPC;
     cb.blend_clamp = 1;
@@ -198,44 +239,65 @@ static void Target(RADEONInfoPtr info, ULONG base, ULONG pitch, ULONG h,
     cb.array_mode = 0;
     cb.non_disp_tiling = 1;
     evergreen_set_render_target(info, &cb, RADEON_GEM_DOMAIN_VRAM);
+    d->RtBase = base;
+    d->RtPitch = pitch;
+    d->RtH = h;
+    d->RtBpp = bpp;
+    d->RtRop = rop3;
 }
 
-static void Shaders(struct EgDraw *d, ULONG vs, ULONG ps)
+static void Shaders(struct EgDraw *d, UBYTE pipe)
 {
     RADEONInfoPtr info = Info(d);
     shader_config_t vs_conf, ps_conf;
 
+    if (d->Pipe == pipe)
+        return;
     CLEAR(vs_conf);
     CLEAR(ps_conf);
-    vs_conf.shader_addr = d->ShaderGpu + vs;
+    vs_conf.shader_addr = d->ShaderGpu + (pipe == 1 ? SOLID_VS : COPY_VS);
     vs_conf.shader_size = 512;
     vs_conf.num_gprs = 2;
     vs_conf.stack_size = 0;
     evergreen_vs_setup(info, &vs_conf, RADEON_GEM_DOMAIN_VRAM);
-    ps_conf.shader_addr = d->ShaderGpu + ps;
+    ps_conf.shader_addr = d->ShaderGpu + (pipe == 1 ? SOLID_PS : COPY_PS);
     ps_conf.shader_size = 512;
     ps_conf.num_gprs = 1;
     ps_conf.stack_size = 0;
     ps_conf.clamp_consts = 0;
     ps_conf.export_mode = 2;
     evergreen_ps_setup(info, &ps_conf, RADEON_GEM_DOMAIN_VRAM);
+    if (pipe == 1)
+        evergreen_set_spi(info, 0, 0);
+    else {
+        tex_sampler_t samp;
+        evergreen_set_spi(info, 0, 1);
+        CLEAR(samp);
+        samp.id = 0;
+        samp.clamp_x = SQ_TEX_CLAMP_LAST_TEXEL;
+        samp.clamp_y = SQ_TEX_CLAMP_LAST_TEXEL;
+        samp.clamp_z = SQ_TEX_WRAP;
+        samp.xy_mag_filter = SQ_TEX_XY_FILTER_POINT;
+        samp.xy_min_filter = SQ_TEX_XY_FILTER_POINT;
+        samp.mc_coord_truncate = 1;
+        samp.z_filter = SQ_TEX_Z_FILTER_NONE;
+        samp.mip_filter = 0;
+        evergreen_set_tex_sampler(info, &samp);
+    }
+    d->Pipe = pipe;
 }
 
-static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize,
-                   ULONG dstBytes)
+static void Finish(struct EgDraw *d, ULONG vbGpu, ULONG vbBytes, ULONG vtxSize)
 {
     struct radeon_accel_state *st = (struct radeon_accel_state *)d->State;
 
     st->vbo.vb_start_op = (LONG)vbGpu;
     st->vbo.vb_offset = vbGpu + vbBytes;
-    /* finish_op flushes the colour buffer from GPU address 0 (X relies on a
-     * relocation to add the buffer address, which we do not have): flush
-     * the whole range so a following texture read sees the data */
-    (void)dstBytes;
-    st->dst_size = 0xffffffffUL;
+    st->dst_size = 0;           /* colour buffer flush deferred */
     st->dst_obj.domain = RADEON_GEM_DOMAIN_VRAM;
     evergreen_finish_op(Info(d), (int)vtxSize);
     eg_cp_commit(d->Cp);
+    d->CbDirty = 1;
     d->Ops++;
 }
 
@@ -244,76 +306,90 @@ BOOL eg_draw_fill(struct EgDraw *d, const struct EgSurf *s, WORD x, WORD y,
 {
     RADEONInfoPtr info = Info(d);
     ScrnInfoPtr pScrn = info;
-    ULONG base, xoff, pitch, cgpu, vgpu, r, g, b, a;
-    volatile ULONG *c, *v;
+    ULONG base, xoff, pitch, rows, vgpu;
+    LONG yoff;
+    volatile ULONG *v;
 
-    if (!d->Ready || d->Cp->Dead || !Place(d, s, x, y, w, h, &base, &xoff, &pitch))
+    if (!d->Ready || d->Cp->Dead ||
+        !Place(d, s, x, y, w, h, &base, &xoff, &yoff, &pitch, &rows))
         return FALSE;
-    /* pen as raw pixel bits, decomposed in the target format's fields */
-    if (s->Bpp == 1) {
-        r = g = b = 0;
-        a = eg_unorm8[pen & 0xff];
-    } else if (s->Bpp == 2) {
-        r = eg_unorm5[(pen >> 11) & 31];
-        g = eg_unorm6[(pen >> 5) & 63];
-        b = eg_unorm5[pen & 31];
-        a = 0x3f800000UL;
-    } else {
-        a = eg_unorm8[(pen >> 24) & 0xff];
-        r = eg_unorm8[(pen >> 16) & 0xff];
-        g = eg_unorm8[(pen >> 8) & 0xff];
-        b = eg_unorm8[pen & 0xff];
+    Begin(d);
+    Shaders(d, 1);
+    Target(d, base, pitch, rows, s->Bpp, rop3);
+    if (!d->ConstGpu || pen != d->ConstPen || s->Bpp != d->ConstBpp ||
+        d->ConstGen != d->StreamGen) {
+        ULONG cgpu, r, g, b, a;
+        volatile ULONG *c;
+        /* pen as raw pixel bits, decomposed in the target format's fields */
+        if (s->Bpp == 1) {
+            r = g = b = 0;
+            a = eg_unorm8[pen & 0xff];
+        } else if (s->Bpp == 2) {
+            r = eg_unorm5[(pen >> 11) & 31];
+            g = eg_unorm6[(pen >> 5) & 63];
+            b = eg_unorm5[pen & 31];
+            a = 0x3f800000UL;
+        } else {
+            a = eg_unorm8[(pen >> 24) & 0xff];
+            r = eg_unorm8[(pen >> 16) & 0xff];
+            g = eg_unorm8[(pen >> 8) & 0xff];
+            b = eg_unorm8[pen & 0xff];
+        }
+        c = Stream(d, 256, &cgpu);
+        c[0] = eg_swap32(r);   /* ALU constants are read little-endian */
+        c[1] = eg_swap32(g);
+        c[2] = eg_swap32(b);
+        c[3] = eg_swap32(a);
+        /* constant buffer (evergreen_set_alu_consts without its in-place swap) */
+        BEGIN_BATCH(7 + 3 + 3);
+        PACK3(IT_SURFACE_SYNC, 4);
+        E32(SH_ACTION_ENA_bit);
+        E32(1);
+        E32(cgpu >> 8);
+        E32(10);
+        EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
+        EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
+        END_BATCH();
+        d->ConstGpu = cgpu;
+        d->ConstPen = pen;
+        d->ConstBpp = s->Bpp;
+        d->ConstGen = d->StreamGen;
     }
-    c = Stream(d, 256 + 32, &cgpu);
-    c[0] = eg_swap32(r);   /* ALU constants are read little-endian */
-    c[1] = eg_swap32(g);
-    c[2] = eg_swap32(b);
-    c[3] = eg_swap32(a);
-    v = c + 64;
-    vgpu = cgpu + 256;
-    v[0] = I2F((LONG)xoff);       v[1] = I2F(0);
-    v[2] = I2F((LONG)xoff);       v[3] = I2F(h);
-    v[4] = I2F((LONG)(xoff + w)); v[5] = I2F(h);
-
-    evergreen_set_default_state(info);
-    Scissors(info, (int)pitch, h);
-    Shaders(d, SOLID_VS, SOLID_PS);
-    Target(info, base, pitch, (ULONG)h, s->Bpp, rop3, TRUE);
-    evergreen_set_spi(info, 0, 0);
-    /* constant buffer (evergreen_set_alu_consts without its in-place swap) */
-    BEGIN_BATCH(7 + 3 + 3);
-    PACK3(IT_SURFACE_SYNC, 4);
-    E32(SH_ACTION_ENA_bit);
-    E32(1);
-    E32(cgpu >> 8);
-    E32(10);
-    EREG(SQ_ALU_CONST_BUFFER_SIZE_PS_0, 1);
-    EREG(SQ_ALU_CONST_CACHE_PS_0, cgpu >> 8);
-    END_BATCH();
-    Finish(d, vgpu, 24, 8, pitch * h * s->Bpp);
+    v = Stream(d, 24, &vgpu);
+    v[0] = I2F((LONG)(xoff + x));     v[1] = I2F(y + yoff);
+    v[2] = I2F((LONG)(xoff + x));     v[3] = I2F(y + yoff + h);
+    v[4] = I2F((LONG)(xoff + x + w)); v[5] = I2F(y + yoff + h);
+    Finish(d, vgpu, 24, 8);
     return !d->Cp->Dead;
 }
 
-static void CopyState(struct EgDraw *d, ULONG sbase, ULONG spitch, ULONG sh,
-                      ULONG dbase, ULONG dpitch, ULONG dh, UBYTE bpp, UBYTE rop3)
+static void Texture(struct EgDraw *d, ULONG base, ULONG pitch, ULONG h, UBYTE bpp)
 {
     RADEONInfoPtr info = Info(d);
+    ScrnInfoPtr pScrn = info;
     tex_resource_t tex;
-    tex_sampler_t samp;
 
-    evergreen_set_default_state(info);
-    Scissors(info, (int)dpitch, (int)dh);
-    Shaders(d, COPY_VS, COPY_PS);
+    /* data the engine wrote must reach memory before the texture reads it */
+    if (d->CbDirty) {
+        BEGIN_BATCH(7);
+        PACK3(IT_SURFACE_SYNC, 4);
+        E32(CB_ACTION_ENA_bit | CB0_DEST_BASE_ENA_bit);
+        E32(0xffffffffUL);
+        E32(0);
+        E32(10);
+        END_BATCH();
+        d->CbDirty = 0;
+    }
     CLEAR(tex);
     tex.id = 0;
-    tex.w = spitch;
-    tex.h = sh;
-    tex.pitch = spitch;
+    tex.w = pitch;
+    tex.h = h;
+    tex.pitch = pitch;
     tex.depth = 0;
     tex.dim = SQ_TEX_DIM_2D;
-    tex.base = sbase;
-    tex.mip_base = sbase;
-    tex.size = spitch * sh * bpp;
+    tex.base = base;
+    tex.mip_base = base;
+    tex.size = pitch * h * bpp;
     if (bpp == 1) {
         tex.format = FMT_8;
         tex.dst_sel_x = SQ_SEL_1;
@@ -326,46 +402,43 @@ static void CopyState(struct EgDraw *d, ULONG sbase, ULONG spitch, ULONG sh,
         tex.dst_sel_y = SQ_SEL_Y;
         tex.dst_sel_z = SQ_SEL_X;
         tex.dst_sel_w = SQ_SEL_1;
+        tex.endian = SQ_ENDIAN_8IN16;
     } else {
         tex.format = FMT_8_8_8_8;
         tex.dst_sel_x = SQ_SEL_Z;
         tex.dst_sel_y = SQ_SEL_Y;
         tex.dst_sel_z = SQ_SEL_X;
         tex.dst_sel_w = SQ_SEL_W;
+        tex.endian = SQ_ENDIAN_8IN32;
     }
     tex.array_mode = 0;
+    /* always re-emitted: it carries the texture cache invalidation */
     evergreen_set_tex_resource(info, &tex, RADEON_GEM_DOMAIN_VRAM);
-    CLEAR(samp);
-    samp.id = 0;
-    samp.clamp_x = SQ_TEX_CLAMP_LAST_TEXEL;
-    samp.clamp_y = SQ_TEX_CLAMP_LAST_TEXEL;
-    samp.clamp_z = SQ_TEX_WRAP;
-    samp.xy_mag_filter = SQ_TEX_XY_FILTER_POINT;
-    samp.xy_min_filter = SQ_TEX_XY_FILTER_POINT;
-    samp.mc_coord_truncate = 1;
-    samp.z_filter = SQ_TEX_Z_FILTER_NONE;
-    samp.mip_filter = 0;
-    evergreen_set_tex_sampler(info, &samp);
-    /* copies keep the bits as they are: no swap on either side */
-    Target(info, dbase, dpitch, dh, bpp, rop3, FALSE);
-    evergreen_set_spi(info, 0, 1);
+    d->TexBase = base;
+    d->TexPitch = pitch;
+    d->TexH = h;
+    d->TexBpp = bpp;
 }
 
-static BOOL CopyOnce(struct EgDraw *d, ULONG sbase, ULONG sx, ULONG spitch,
-                     ULONG sh, ULONG dbase, ULONG dx, ULONG dpitch, ULONG dh,
-                     WORD w, WORD h, UBYTE bpp, UBYTE rop3)
+static BOOL CopyOnce(struct EgDraw *d, ULONG sbase, LONG sx, LONG sy,
+                     ULONG spitch, ULONG sh, ULONG dbase, LONG dx, LONG dy,
+                     ULONG dpitch, ULONG dh, WORD w, WORD h, UBYTE bpp, UBYTE rop3)
 {
     ULONG vgpu;
-    volatile ULONG *v = Stream(d, 48, &vgpu);
+    volatile ULONG *v;
 
-    v[0] = I2F((LONG)dx);         v[1] = I2F(0);
-    v[2] = I2F((LONG)sx);         v[3] = I2F(0);
-    v[4] = I2F((LONG)dx);         v[5] = I2F(h);
-    v[6] = I2F((LONG)sx);         v[7] = I2F(h);
-    v[8] = I2F((LONG)(dx + w));   v[9] = I2F(h);
-    v[10] = I2F((LONG)(sx + w));  v[11] = I2F(h);
-    CopyState(d, sbase, spitch, sh, dbase, dpitch, dh, bpp, rop3);
-    Finish(d, vgpu, 48, 16, dpitch * dh * bpp);
+    Begin(d);
+    Shaders(d, 2);
+    Texture(d, sbase, spitch, sh, bpp);
+    Target(d, dbase, dpitch, dh, bpp, rop3);
+    v = Stream(d, 48, &vgpu);
+    v[0] = I2F(dx);         v[1] = I2F(dy);
+    v[2] = I2F(sx);         v[3] = I2F(sy);
+    v[4] = I2F(dx);         v[5] = I2F(dy + h);
+    v[6] = I2F(sx);         v[7] = I2F(sy + h);
+    v[8] = I2F(dx + w);     v[9] = I2F(dy + h);
+    v[10] = I2F(sx + w);    v[11] = I2F(sy + h);
+    Finish(d, vgpu, 48, 16);
     return !d->Cp->Dead;
 }
 
@@ -373,11 +446,12 @@ BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
                   const struct EgSurf *dst, WORD dx, WORD dy, WORD w, WORD h,
                   UBYTE rop3)
 {
-    ULONG sb, sxo, sp, db, dxo, dp, s0, s1, d0, d1;
+    ULONG sb, sxo, sp, sr, db, dxo, dp, dr, s0, s1, d0, d1;
+    LONG syo, dyo;
 
     if (!d->Ready || d->Cp->Dead || src->Bpp != dst->Bpp ||
-        !Place(d, src, sx, sy, w, h, &sb, &sxo, &sp) ||
-        !Place(d, dst, dx, dy, w, h, &db, &dxo, &dp))
+        !Place(d, src, sx, sy, w, h, &sb, &sxo, &syo, &sp, &sr) ||
+        !Place(d, dst, dx, dy, w, h, &db, &dxo, &dyo, &dp, &dr))
         return FALSE;
     /* byte ranges touched: overlapping copies go through the temp surface
      * (the engine gives no ordering guarantee between texels and pixels) */
@@ -390,15 +464,15 @@ BOOL eg_draw_copy(struct EgDraw *d, const struct EgSurf *src, WORD sx, WORD sy,
     if (s0 < d1 && d0 < s1) {
         ULONG tp = (((ULONG)w + 63) & ~63UL);
         ULONG tbase = d->Hw->VramGpuBase + d->TempOff;
-        if (tp * h * src->Bpp > d->TempSize)
+        if (tp * (ULONG)h * src->Bpp > d->TempSize)
             return FALSE;
-        if (!CopyOnce(d, sb, sxo, sp, (ULONG)h, tbase, 0, tp, (ULONG)h, w, h,
-                      src->Bpp, 0xCC))
+        if (!CopyOnce(d, sb, (LONG)(sxo + sx), sy + syo, sp, sr, tbase, 0, 0, tp,
+                      ((ULONG)h + 255) & ~255UL, w, h, src->Bpp, 0xCC))
             return FALSE;
-        /* the second pass reads what the first wrote */
-        return CopyOnce(d, tbase, 0, tp, (ULONG)h, db, dxo, dp, (ULONG)h, w, h,
-                        src->Bpp, rop3);
+        /* the second pass reads what the first wrote (Texture() flushes) */
+        return CopyOnce(d, tbase, 0, 0, tp, ((ULONG)h + 255) & ~255UL, db,
+                        (LONG)(dxo + dx), dy + dyo, dp, dr, w, h, src->Bpp, rop3);
     }
-    return CopyOnce(d, sb, sxo, sp, (ULONG)h, db, dxo, dp, (ULONG)h, w, h,
-                    src->Bpp, rop3);
+    return CopyOnce(d, sb, (LONG)(sxo + sx), sy + syo, sp, sr, db,
+                    (LONG)(dxo + dx), dy + dyo, dp, dr, w, h, src->Bpp, rop3);
 }
