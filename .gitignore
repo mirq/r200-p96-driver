@@ -1,0 +1,11 @@
+# Build outputs
+build/
+build-*/
+a.out
+__pycache__/
+*.pyc
+
+# Local reference trees and hardware dumps (upstream sources and card
+# images are not part of this project; see docs/01-hardware.md)
+ref/
+roms/
