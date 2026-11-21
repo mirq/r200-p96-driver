@@ -41,9 +41,11 @@ HW_SOURCES := \
 	src/hw/eg_ucode.c \
 	src/hw/eg_shaders.c \
 	src/hw/eg_draw.c \
+	src/hw/xati/evergreen_accel.c \
+	src/hw/xati/evergreen_shader.c \
 	src/hw/eg_cursor.c
 # (files not written yet are skipped while the phases progress)
-HW_SOURCES := $(filter $(wildcard src/hw/*.c src/hw/atom/*.c) src/hw/eg_ucode.c,$(HW_SOURCES))
+HW_SOURCES := $(filter $(wildcard src/hw/*.c src/hw/atom/*.c src/hw/xati/*.c) src/hw/eg_ucode.c,$(HW_SOURCES))
 HW_AMIGA_SOURCES := $(HW_SOURCES) src/hw/eg_cfg_prm.c
 
 # startup.c and library.c must stay first: the ROMTag has to live in the
@@ -81,14 +83,14 @@ ATOM_WARN := -Wall -Wno-unused-parameter -Wno-sign-compare -Wno-unused-variable 
 	-Wno-unused-but-set-variable -Wno-missing-field-initializers
 PROM_INC := -IPrometheus/PromLib -I$(CARD_DIR)
 
-CHIP_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/chip -I$(P96_INC) $(PROM_INC)
+CHIP_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Isrc/chip -I$(P96_INC) $(PROM_INC)
 CHIP_CFLAGS := -std=gnu99 -O2 -m68020-60 -mregparm=4 -msmall-code \
 	-noixemul -ffreestanding -fno-builtin
 CHIP_LDFLAGS := -m68020-60 -mregparm=4 -msmall-code -noixemul -ramiga-lib \
 	-nostartfiles -nodefaultlibs
 CHIP_LDLIBS := -lamiga -lgcc
 
-TOOL_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Itools -I$(P96_INC) $(PROM_INC)
+TOOL_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Itools -I$(P96_INC) $(PROM_INC)
 TOOL_CFLAGS := -std=gnu99 -O2 -m68020-60 -noixemul
 TOOL_LDLIBS := -lamiga
 
@@ -102,13 +104,13 @@ CARD_LDFLAGS := -m68020-60 -mregparm=4 -noixemul -ramiga-lib -nostartfiles \
 
 HOST_CFLAGS := -std=gnu99 -O1 -g -DEG_HOST \
 	-fsanitize=address,undefined -fno-omit-frame-pointer
-HOST_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Ihost
+HOST_CPPFLAGS := -Isrc/hw -Isrc/hw/atom -Isrc/hw/xati -Ihost
 
 ifeq ($(DEBUG),1)
 CHIP_CPPFLAGS += -DDEBUG
 endif
 
-warn = $(if $(findstring /atom/,$1),$(ATOM_WARN),$(WARN))
+warn = $(if $(findstring /atom/,$1)$(findstring /xati/,$1),$(ATOM_WARN),$(WARN))
 
 CHIP_OBJECTS := $(patsubst src/%.c,$(BUILD)/chip/%.o,$(CHIP_SOURCES) \
 	$(HW_AMIGA_SOURCES))
