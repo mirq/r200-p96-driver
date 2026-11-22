@@ -40,9 +40,19 @@ void eg_cp_stop(struct EgCp *cp);
 
 /* Reserve n dwords (waits for space, bounded); FALSE when the CP is dead */
 BOOL eg_cp_begin(struct EgCp *cp, ULONG n);
+#ifdef EG_CP_MIRROR
+/* MiniGL builds: a buffer staged in fast RAM can be written through to its
+ * VRAM home as it is built (EgCpMirror, NULL: off), so the bus writes
+ * overlap the emitter's work instead of a copy loop afterwards. */
+extern volatile ULONG *EgCpMirror;
+#endif
 static __inline__ void eg_cp_out(struct EgCp *cp, ULONG v)
 {
     cp->Ring[cp->Wptr] = v;
+#ifdef EG_CP_MIRROR
+    if (EgCpMirror)
+        EgCpMirror[cp->Wptr] = v;
+#endif
     cp->Wptr = (cp->Wptr + 1) & (cp->RingDw - 1);
 }
 /* Hand everything written so far to the CP */
