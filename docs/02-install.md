@@ -61,6 +61,9 @@ Shell windows so the Workbench can move.
 | `PCFORMATS=YES` | no | little-endian pixel formats (R5G6B5PC, R5G5B5PC, B8G8R8A8) instead of the native big-endian ones |
 | `ACCEL=NO` | on | no engine acceleration |
 | `SMALLFILL=<bytes>` | 0 | fills smaller than this stay in software |
+| `PLANAR=NO` | on | planar-to-chunky blits stay in software |
+| `TEXT=NO` | on | template (text) blits stay in software |
+| `SYNC=YES` | no | every engine operation completes before returning (diagnostics) |
 | `RESERVEVRAM=<MB>` | 0 | VRAM kept from Picasso96 for a 3D driver |
 | `HWSPRITE=NO` | on | software mouse pointer (Prometheus.card ToolType) |
 | `DMASIZE=<KB>` | | Prometheus.card: DMA memory for other PCI cards |
