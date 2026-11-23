@@ -290,6 +290,7 @@ BOOL RadeonCpRecover(struct BoardInfo *bi);
 void RadeonCpShutdown(struct BoardInfo *bi);
 void RadeonCpAbort(struct BoardInfo *bi);
 BOOL RadeonCpIsReady(struct BoardInfo *bi);
+BOOL RadeonCpHasIdct(void);
 BOOL RadeonCpSubmit(struct BoardInfo *bi, const ULONG *commands,
                     ULONG commandCount);
 BOOL RadeonCpSubmitStream(struct BoardInfo *bi, const ULONG *commands,

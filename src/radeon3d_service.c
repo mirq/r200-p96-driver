@@ -455,6 +455,13 @@ static void FillInfo(struct RadeonChipBase *base, struct Radeon3DInfo *info,
         info->Caps |= RADEON3D_CAP_PPC_RING;
     if (RadeonCpIsReady(bi))
         info->Caps |= RADEON3D_CAP_CP_READY;
+#ifdef RADEON_CPUCODE_IDCT
+    if (RadeonCpIsReady(bi))
+        info->Caps |= RADEON3D_CAP_MPEG2_IDCT;
+#endif
+    /* a known iDCT microcode from DEVS:Radeon9200.microcode (radeon_cp.c) */
+    if (RadeonCpIsReady(bi) && RadeonCpHasIdct())
+        info->Caps |= RADEON3D_CAP_MPEG2_IDCT;
     info->InstalledVram = data ? data->InstalledVram : 0;
     info->Picasso96Vram = bi ? bi->MemorySize : 0;
     info->MaxBatchDwords = RADEON3D_MAX_BATCH_DWORDS;

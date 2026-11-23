@@ -185,6 +185,12 @@ A robust consumer:
 3. requires every capability it cannot fall back from, and refuses to start
    with a clear message otherwise.
 
+MPEG-2 decoding clients (PACKET3 0x31, the CP microcode's iDCT and motion
+compensation) must require `RADEON3D_CAP_MPEG2_IDCT` (bit 31): without it the
+loaded microcode cannot run the packet and the CP stalls until a reboot. The
+bit appears only with a user-supplied microcode (docs/05 section 4.3). The
+command layouts are in PowerVLC's `WarpOS/r200/r200_mpeg2.c`.
+
 Do not assume a capability because the interface number is high enough:
 `RADEON3D_CAP_STREAM_SEGMENTS` requires a live segment pool,
 `RADEON3D_CAP_AUX_SURFACES` requires a reserved aux pool, and

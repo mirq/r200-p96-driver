@@ -3,7 +3,9 @@
 #include <exec/memory.h>
 #include <exec/ports.h>
 #include <hardware/byteswap.h>
+#include <dos/dos.h>
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include <proto/timer.h>
 
 #include "r200_microcode.h"
@@ -168,19 +170,92 @@ static BOOL CpReset(struct BoardInfo *bi)
     return FALSE;
 }
 
+/*
+ * An optional CP microcode from DEVS:Radeon9200.microcode (256 pairs of
+ * big-endian longs, DATAL first), loaded instead of the built-in R200 one
+ * when it is one known to run the MPEG-2 iDCT/motion compensation packet
+ * (PACKET3 0x31): Mac OS X 10.4.11's (ATIRadeon8500.kext). That microcode
+ * is the user's own copy, extracted by the RadeonMicrocode tool; it is not
+ * distributed. Any other file is ignored -- a microcode that does not
+ * handle 0x31 stalls the CP until a reboot when a client sends one.
+ * Read once, from a process (the card's first start-up); every later load
+ * (recovery) uses the copy. RadeonCpHasIdct() reports whether it is in.
+ */
+#define CP_EXT_FILE   "DEVS:Radeon9200.microcode"
+static const ULONG CpKnownIdctCrc[] = {
+    0x51034AC9UL,   /* Mac OS X 10.4.11, ATIRadeon8500.kext __data+0x3905C */
+};
+static ULONG CpExternal[RADEON_R200_CP_MICROCODE_COUNT][2];
+static BOOL CpExternalTried;
+static BOOL CpExternalLoaded;
+
+static ULONG CpCrc32(const UBYTE *p, ULONG n)
+{
+    ULONG crc = 0xFFFFFFFFUL;
+    while (n--) {
+        ULONG bit;
+        crc ^= *p++;
+        for (bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (0xEDB88320UL & (0UL - (crc & 1UL)));
+    }
+    return ~crc;
+}
+
+static void CpTryExternal(struct ExecBase *SysBase)
+{
+    struct Library *DOSBase;
+    struct Task *self;
+    BPTR file;
+    LONG got;
+    UBYTE extra;
+    ULONG crc, i;
+
+    if (CpExternalTried)
+        return;
+    self = FindTask(NULL);
+    if (!self || self->tc_Node.ln_Type != NT_PROCESS)
+        return;                         /* no DOS here: try at a later load */
+    CpExternalTried = TRUE;
+    DOSBase = OpenLibrary((CONST_STRPTR)"dos.library", 36);
+    if (!DOSBase)
+        return;
+    file = Open((CONST_STRPTR)CP_EXT_FILE, MODE_OLDFILE);
+    if (file) {
+        got = Read(file, CpExternal, sizeof(CpExternal));
+        if (got == (LONG)sizeof(CpExternal) && Read(file, &extra, 1) == 0) {
+            crc = CpCrc32((const UBYTE *)CpExternal, sizeof(CpExternal));
+            for (i = 0; i < sizeof(CpKnownIdctCrc) / sizeof(CpKnownIdctCrc[0]); ++i)
+                if (crc == CpKnownIdctCrc[i])
+                    CpExternalLoaded = TRUE;
+        }
+        Close(file);
+    }
+    CloseLibrary(DOSBase);
+}
+
+BOOL RadeonCpHasIdct(void)
+{
+    return CpExternalLoaded;
+}
+
 static BOOL CpLoadMicrocode(struct BoardInfo *bi)
 {
     ULONG index;
+    struct ExecBase *SysBase = bi ? bi->ExecBase : NULL;
+    const ULONG (*table)[2] = RadeonR200CpMicrocode;
+
+    if (SysBase)
+        CpTryExternal(SysBase);
+    if (CpExternalLoaded)
+        table = (const ULONG (*)[2])CpExternal;
 
     if (!CpWaitGuiIdle(bi) ||
         !RadeonWrite32(bi, RADEON_CP_ME_RAM_ADDR, 0))
         return FALSE;
 
     for (index = 0; index < RADEON_R200_CP_MICROCODE_COUNT; ++index) {
-        if (!RadeonWrite32(bi, RADEON_CP_ME_RAM_DATAH,
-                           RadeonR200CpMicrocode[index][1]) ||
-            !RadeonWrite32(bi, RADEON_CP_ME_RAM_DATAL,
-                           RadeonR200CpMicrocode[index][0]))
+        if (!RadeonWrite32(bi, RADEON_CP_ME_RAM_DATAH, table[index][1]) ||
+            !RadeonWrite32(bi, RADEON_CP_ME_RAM_DATAL, table[index][0]))
             return FALSE;
     }
     return TRUE;

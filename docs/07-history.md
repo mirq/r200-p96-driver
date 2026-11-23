@@ -299,6 +299,22 @@ fix, `p2ctest` passes 164 cases on the 24-bit screen and the 8-bit and 16-bit
 640x480 screens (CLUT readback masked to the pen: rtg.library returns the high
 byte of x in `p96ReadPixel`'s result for x >= 256).
 
+### 2.14 MPEG-2 microcode from DEVS: (2026-11-23, release 0.51)
+
+PowerVLC's WarpOS port drives the RV280's MPEG-2 engine (PACKET3 0x31) for
+iDCT and motion compensation. The built-in R200 microcode cannot run it (the
+packet stalls the CP; an IDCT_AUTH handshake it does not perform), Mac OS X
+10.4.11's can. The chip now loads a user-extracted copy from
+`DEVS:Radeon9200.microcode` at the first CP start-up, only when its CRC-32 is
+known (`0x51034AC9`), and then sets `RADEON3D_CAP_MPEG2_IDCT` (bit 31);
+`tools/RadeonMicrocode.c` extracts it from the user's own kext. Validated on
+the reference machine (A4000, Harrier MPC7410, LibsRT assign before the
+Prometheus monitor): with the file, caps `fe20007f` and PowerVLC decodes
+MPEG-2 on the card (848x480 250 pictures, PAL 72 pictures, 0 failures); with
+the file renamed away (written to disk before the reboot), caps `7e20007f` and
+PowerVLC falls back to CPU decoding, playback normal. Lesson: a rename right
+before `amiga_reboot` or a power cut does not reach the disk; wait or flush.
+
 ## 3. Parked and rejected work
 
 ### 3.1 Interface-19 fence coalescing (parked)
@@ -408,6 +424,7 @@ From the measured attribution (see
 | 2026-10-19 | chip + card (release 0.41, deployed) | 54,080 / 7,796 | `D6C49D32` / `31D230C4` | remove-semantic: record path, emitter and EXEC ABI removed; reserved LVO slots; lib revision 3.1. Deployed as the active pair over the bridge (CRC-verified pushes; prior unrecorded build `020266F6`/81,044 preserved as `.presession`, the 0.40 pair stays `.previous`). Cold boot clean - no recovery notes, RTG present. Validation on the reference machine: p96screen 8/16/32/8 readback-exact; r3dinfo iface 20 caps `7e20007f` (bits 0-6, 21, 25-30; every retired record bit clear); r3dphase1 ok (70 fenced 8192-dword ring-wrap submits, triangle readback, 3D->2D transition); r3dsessions ok (20k cycles, no leak, stale rejected); r3dib pass; reworked r3dreplay paced+unpaced 800x600 at 32-bit (offscreen RGB565 target) and 16-bit (screen target): 4 x 6000 calls, **fail=0** (223-227 FPS; the historical unpaced fail signature did not reproduce); p96overlap and p96windowmove normal; post-run R3DEXEC counters accumulate from Submit/Dispatch. Not yet run: the MiniGL-tree cpemit gears matrix + InitPPC (owner's separate consumer tree; its non-cpemit host paths still reference the removed entry points). |
 | 2026-10-25 | chip + card (planar, deployed) | 58,180 / 7,860 | `0FD8700C` / `A4A97FE1` | `BlitPlanar2Chunky`/`BlitPlanar2Direct` host-data passes (`PLANAR` ToolType) and the aperture read-ahead line drop in `SynchronizeEngine`. Card built from the committed card source plus the `PLANAR` feature bit (bit 5); the owner's uncommitted vblank-interrupt card changes are not in it. Bridge reboot clean, RTG present; `p2ctest` 24-bit 164/164, 640x480 8-bit and 16-bit 328/328, `p2ctest z` 0 bad in all eight variants. `.previous` still holds the pre-planar pair `44A246CD` / `50186050`. |
 | 2026-10-25 | chip + card (release 0.50, deployed) | 57,736 / 7,860 | `D5A5887D` / `B0C45479` | Release 0.50 (tag `v0.50`, lib 3.2): the planar/aperture commit above with the version bump, built from the clean tree (no vblank-interrupt hunks). Bridge reboot clean, RTG present, no recovery notes; gate on the reference machine: p96screen 8/16/32/8 `test` all PASS with exact readback, p2ctest 492/492 (24-bit front screen, 640x480 8-bit and 16-bit). `.previous` still holds the pre-planar pair `44A246CD` / `50186050`. The CI card CRC differs (build time embedded). |
+| 2026-11-23 | chip (0.51 candidate) | 58,116 | `AF6D4E86` | DEVS:Radeon9200.microcode loading + `RADEON3D_CAP_MPEG2_IDCT` (section 2.14), lib 3.3; local build (Prometheus headers from the evergreen tree), card not rebuilt (unchanged; the release card comes from CI). Deployed through a LIBS: assign, not installed as active. |
 | 2026-10-20 | chip + card 0.41 (unchanged) + MiniGL consumer | 54,080 / 7,796 | `D6C49D32` / `31D230C4` | MiniGL consumer migrated (`4de79cd`/`fe7b41c`): warpelf `C07A8319`, DLL `16CB8018`, host `0010B189`, minigl.library `1680AD09`, precalc `1F3401F7`, under `DH2:p41`; `LIBS:minigl.library.pre41` kept. One warm (bridge) reboot, `InitPPC` once, `MGLPPC_NOALTIVEC=1`, `MGLPPC_HOSTPRI=-1`: gears FS 640x480x16 3 buffers nosync 600 frames 189.873 / 191.082 / 193.548 (median 191.082), error=0, 2031/511620/600 every run. Closes the "not yet run" item above (section 2.12). |
 
 Matched cards used across these runs: `18A453D6` (known-good), `1DC1ABC0`

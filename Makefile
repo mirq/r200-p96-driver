@@ -38,12 +38,23 @@ TARGET := Radeon9200-noppcring.chip
 CARD_TARGET := Prometheus.card
 BUILD_DIR := build-noppcring
 endif
+# CPUCODE=<file> builds Radeon9200-cpucode.chip with the CP microcode read
+# from <file> (256 pairs of big-endian longs, DATAL first: the layout of
+# src/r200_microcode.c) instead of the built-in R200 table. For experiments
+# with other vendors' microcode, which stays a local file and never enters
+# this repository: the generated C file lives in the build directory only.
+CPUCODE ?=
+ifneq ($(CPUCODE),)
+TARGET := Radeon9200-cpucode.chip
+BUILD_DIR := build-cpucode
+endif
 CARD_BUILD_DIR := $(BUILD_DIR)/prometheus-card
 P96_SCREEN_TEST := $(BUILD_DIR)/p96screen
 P96_OVERLAP_TEST := $(BUILD_DIR)/p96overlap
 P96_WINDOWMOVE_TEST := $(BUILD_DIR)/p96windowmove
 RTG_PRESENT_TEST := $(BUILD_DIR)/rtgpresent
 P2C_TEST := $(BUILD_DIR)/p2ctest
+MICROCODE_TOOL := $(BUILD_DIR)/RadeonMicrocode
 
 P96_DIR := Picasso96Develop
 BYTESWAP_DIR := OpenPci2.1-SDK290208/Include
@@ -63,6 +74,9 @@ SOURCES := \
 	src/radeon_mode.c \
 	src/runtime_shim.c
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
+ifneq ($(CPUCODE),)
+OBJECTS := $(filter-out $(BUILD_DIR)/r200_microcode.o,$(OBJECTS)) $(BUILD_DIR)/gen/r200_microcode_ext.o
+endif
 
 CARD_DIR := Prometheus/PrometheusCard
 CARD_SOURCES := \
@@ -92,6 +106,15 @@ CPPFLAGS += -DRADEON_FAST_WAIT
 endif
 ifeq ($(PPCRING),0)
 CPPFLAGS += -DRADEON_DISABLE_PPC_RING=1
+endif
+# An external microcode is only loaded for its MPEG-2 (PACKET3 0x31) handler:
+# advertise RADEON3D_CAP_MPEG2_IDCT so clients may use it. CPUCODE_IDCT=0
+# builds one without the bit (a microcode not known to unlock the iDCT).
+CPUCODE_IDCT ?= 1
+ifneq ($(CPUCODE),)
+ifeq ($(CPUCODE_IDCT),1)
+override CPPFLAGS += -DRADEON_CPUCODE_IDCT=1
+endif
 endif
 
 CFLAGS := \
@@ -183,7 +206,7 @@ PPC_INCLUDE := $(VBCC_ROOT)/build/targets/ppc-warpos/include
 all: $(TARGET) $(CARD_TARGET)
 
 tools: $(P96_SCREEN_TEST) $(P96_OVERLAP_TEST) $(P96_WINDOWMOVE_TEST) \
-	$(RTG_PRESENT_TEST) $(P2C_TEST)
+	$(RTG_PRESENT_TEST) $(P2C_TEST) $(MICROCODE_TOOL)
 
 vramstream: $(VRAM_STREAM_TEST)
 
@@ -320,6 +343,12 @@ $(RTG_PRESENT_TEST): tools/rtgpresent.c
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -m68020-60 -noixemul \
 		-Iinclude $< -lamiga -o $@
 
+# extracts the MPEG-2 CP microcode from the user's own Mac OS X driver
+# (docs/05 section 4.3); plain C, no Amiga headers
+$(MICROCODE_TOOL): tools/RadeonMicrocode.c
+	@mkdir -p $(dir $@)
+	$(CROSS)gcc -O2 -noixemul -Wall -Werror -o $@ $<
+
 $(P2C_TEST): tools/p2ctest.c
 	mkdir -p $(dir $@)
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror -m68020-60 -noixemul \
@@ -336,6 +365,19 @@ $(CARD_TARGET): $(CARD_OBJECTS)
 $(BUILD_DIR)/%.o: src/%.c
 	mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/gen/r200_microcode_ext.c: $(CPUCODE)
+	mkdir -p $(dir $@)
+	python3 -c 'import sys,struct; d=open(sys.argv[1],"rb").read(); \
+assert len(d) >= 2048, "microcode file shorter than 2048 bytes"; \
+p=[struct.unpack(">II", d[8*i:8*i+8]) for i in range(256)]; \
+print("/* generated from %s by the Makefile (CPUCODE): local only */" % sys.argv[1]); \
+print("#include \"r200_microcode.h\""); \
+print("const ULONG RadeonR200CpMicrocode[256][2] = {"); \
+[print("    { 0x%08x, 0x%08x }," % x) for x in p]; print("};")' $(CPUCODE) > $@
+
+$(BUILD_DIR)/gen/r200_microcode_ext.o: $(BUILD_DIR)/gen/r200_microcode_ext.c
+	$(CC) $(CPPFLAGS) -Isrc $(CFLAGS) -c $< -o $@
 
 $(CARD_BUILD_DIR)/%.o: $(CARD_DIR)/%.c
 	mkdir -p $(dir $@)

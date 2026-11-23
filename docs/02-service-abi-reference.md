@@ -125,6 +125,7 @@ looks new".
 | 28 | `MULTI_FENCE` | Any session fence in `(0, LastFence]` is testable/waitable |
 | 29 | `FENCE_COALESCE` | Interface-19 no-fence dispatch + `SubmitFence` (parked) |
 | 30 | `PPC_RING` | Interface-20 engine lease: during the lease the PPC is the only ring writer; the 68k refuses submissions and 2D falls back to software |
+| 31 | `MPEG2_IDCT` | The loaded CP microcode runs the MPEG-2 iDCT/motion-compensation packet (PACKET3 0x31) without the IDCT_AUTH handshake. Set only when the chip loaded a known microcode from `DEVS:Radeon9200.microcode` (or was built with `CPUCODE=`). The built-in R200 microcode cannot: a 0x31 packet then stalls the CP until a reboot, so a client must never send one without this bit |
 
 Retired positions (never set, not reused below interface 21): 7-20 held the
 semantic record capabilities (`PHASE2_EXECUTE`, `DEPTH_FUNCS`,

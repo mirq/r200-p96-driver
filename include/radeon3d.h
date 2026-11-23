@@ -55,6 +55,12 @@
  * Radeon3DAcquireLease, uses the existing Radeon3DDispatchIndirect path
  * unchanged. */
 #define RADEON3D_CAP_PPC_RING               (1UL << 30)
+/* The loaded CP microcode runs the MPEG-2 iDCT/motion compensation packet
+ * (PACKET3 0x31) without the IDCT_AUTH handshake. The built-in R200
+ * microcode does not: a 0x31 packet then stalls the CP until a reboot, so
+ * a client must never send one without this bit. Set only by builds made
+ * with an external microcode (make CPUCODE=<file>). */
+#define RADEON3D_CAP_MPEG2_IDCT             (1UL << 31)
 
 #define RADEON3D_MAX_BATCH_DWORDS 8192UL
 #define RADEON3D_IMMD_MAX_VERTICES 255UL

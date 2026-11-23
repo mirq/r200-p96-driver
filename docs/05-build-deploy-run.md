@@ -45,6 +45,7 @@ directories and the root artifacts.
 | `make FASTWAIT=1` | `Radeon9200-fastwait.chip` | `Prometheus.card` | `build-fastwait/` | `-DRADEON_FAST_WAIT` |
 | `make DEBUG=1 FASTWAIT=1` | `Radeon9200-debug-fastwait.chip` | `Prometheus-debug.card` | `build-debug-fastwait/` | both |
 | `make DEBUG=1 PROBES=1` | `Radeon9200-debug.chip` | `Prometheus-debug.card` | `build-debug/` | `-DDEBUG -DRADEON_BOOT_PROBES=1` |
+| `make CPUCODE=<file>` | `Radeon9200-cpucode.chip` | `Prometheus.card` | `build-cpucode/` | microcode compiled in from a local file (never committed), `-DRADEON_CPUCODE_IDCT=1` unless `CPUCODE_IDCT=0` |
 
 `FASTWAIT=1` omits the destination-cache flush after FIFO-empty/engine-idle
 completion. It is a controlled experiment, not a release configuration.
@@ -170,6 +171,28 @@ cold reboot, and the programmable pixel-clock ladder (250 kHz steps from the
 BIOS minimum to 164.75 MHz) was validated through Picasso96Mode. Horizontal
 sync widths round to the nearest 8-pixel CRTC character clock (CEA-861 1080p60
 44-pixel hsync programs as 48).
+
+### 4.3 Optional MPEG-2 microcode (DEVS:Radeon9200.microcode)
+
+The built-in R200 microcode cannot run the MPEG-2 iDCT/motion-compensation
+packet (PACKET3 0x31). Mac OS X 10.4.11's ATIRadeon8500.kext carries one that
+can; it is Apple/ATI's and is never distributed with the driver. A user who
+owns that system extracts it:
+
+```text
+RadeonMicrocode <ATIRadeon8500>     ; writes DEVS:Radeon9200.microcode
+```
+
+`tools/RadeonMicrocode.c` (any C compiler; `m68k-amigaos-gcc -noixemul` for the
+Amiga) finds the 2048-byte table in the kext binary
+(`ATIRadeon8500.kext/Contents/MacOS/ATIRadeon8500`) by its CRC-32. At the
+card's first CP start-up, from a process, the chip reads
+`DEVS:Radeon9200.microcode` and loads it instead of the built-in table only
+when its CRC-32 is a known iDCT microcode (`0x51034AC9`, Mac OS X 10.4.11);
+every later load (recovery) reuses that copy. It then advertises
+`RADEON3D_CAP_MPEG2_IDCT` (docs/02 section 4). Any other file, a wrong size or
+no file: the built-in microcode, no capability. 2D, 3D and the indirect
+path behave the same on either microcode.
 
 ## 5. Recovery layers
 
