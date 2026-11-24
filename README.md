@@ -153,7 +153,9 @@ make DEBUG=1 PROBES=1 # DEBUG plus boot-time engine probes (see docs; not for de
 
 ## Installation
 
-Install `Radeon9200.chip` and `Prometheus.card` as a matched pair. The active
+The release drawer's `Install-Radeon9200` (AmigaOS Installer) does the
+steps below and makes the optional MPEG-2 microcode (docs/05 sections 4.3,
+4.4). By hand: install `Radeon9200.chip` and `Prometheus.card` as a matched pair. The active
 monitor icon is `DEVS:Monitors/Radeon.info`; preserve its binary `DiskObject`
 by editing it with Workbench **Information**. The validated ToolTypes are:
 

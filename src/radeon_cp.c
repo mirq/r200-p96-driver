@@ -174,15 +174,18 @@ static BOOL CpReset(struct BoardInfo *bi)
  * An optional CP microcode from DEVS:Radeon9200.microcode (256 pairs of
  * big-endian longs, DATAL first), loaded instead of the built-in R200 one
  * when it is one known to run the MPEG-2 iDCT/motion compensation packet
- * (PACKET3 0x31): Mac OS X 10.4.11's (ATIRadeon8500.kext). That microcode
- * is the user's own copy, extracted by the RadeonMicrocode tool; it is not
- * distributed. Any other file is ignored -- a microcode that does not
- * handle 0x31 stalls the CP until a reboot when a client sends one.
+ * (PACKET3 0x31): the built-in Linux one patched by the RadeonMicrocode tool
+ * (a write of CP register 0x679 at four places in the motion-compensation
+ * code), or Mac OS X 10.4.11's (ATIRadeon8500.kext, the user's own copy,
+ * extracted by the same tool). Neither file is distributed. Any other file
+ * is ignored -- a microcode that does not handle 0x31 stalls the CP until a
+ * reboot when a client sends one.
  * Read once, from a process (the card's first start-up); every later load
  * (recovery) uses the copy. RadeonCpHasIdct() reports whether it is in.
  */
 #define CP_EXT_FILE   "DEVS:Radeon9200.microcode"
 static const ULONG CpKnownIdctCrc[] = {
+    0xAC992B66UL,   /* linux-firmware R200_cp.bin, patched by RadeonMicrocode */
     0x51034AC9UL,   /* Mac OS X 10.4.11, ATIRadeon8500.kext __data+0x3905C */
 };
 static ULONG CpExternal[RADEON_R200_CP_MICROCODE_COUNT][2];

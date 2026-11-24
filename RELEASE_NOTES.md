@@ -1,7 +1,7 @@
 # Radeon9200 Prometheus integration 0.51
 
 Release 0.51 ships the matched `Radeon9200.chip` and `Prometheus.card` pair.
-The chip reports `$VER: Radeon9200.chip 3.3 (23.11.2026)` and keeps Radeon3D
+The chip reports `$VER: Radeon9200.chip 3.3 (24.11.2026)` and keeps Radeon3D
 interface 20. The reference documentation is in [`docs/`](docs/README.md).
 
 ## Highlights (0.51)
@@ -9,13 +9,19 @@ interface 20. The reference documentation is in [`docs/`](docs/README.md).
 - Optional MPEG-2 microcode: at the card's first CP start-up the chip loads
   `DEVS:Radeon9200.microcode` instead of the built-in R200 microcode when it
   is a known microcode that runs the MPEG-2 iDCT/motion-compensation packet
-  (PACKET3 0x31): today Mac OS X 10.4.11's (CRC-32 `0x51034AC9`). Then it
-  advertises the new capability `RADEON3D_CAP_MPEG2_IDCT` (bit 31). Any other
-  file, or none: the built-in microcode, no capability. The microcode is
-  Apple/ATI's and is not distributed: users extract it from their own
-  `ATIRadeon8500.kext` with the new `RadeonMicrocode` tool (`make tools`).
+  (PACKET3 0x31). Then it advertises the new capability
+  `RADEON3D_CAP_MPEG2_IDCT` (bit 31). Any other file, or none: the built-in
+  microcode, no capability. The new `RadeonMicrocode` tool (`make tools`)
+  makes that file from linux-firmware's `R200_cp.bin` (AMD's microcode,
+  shipped with the release): it inserts a write of CP register 0x679 at four
+  places in the motion-compensation code and relocates the rest (CRC-32
+  `0xAC992B66`). It also accepts the user's own Mac OS X 10.4.11
+  `ATIRadeon8500` driver, whose microcode works too (`0x51034AC9`).
   PowerVLC (WarpOS) uses it to decode MPEG-2 on the card. See
   docs/05 section 4.3.
+- An AmigaOS Installer script (`install/Install-Radeon9200`) installs the
+  pair (keeping the old one as `.previous`), can set `CP=YES` on the monitor
+  icon and makes the MPEG-2 microcode.
 - `make CPUCODE=<file>` builds a chip with a local microcode compiled in
   (experiments; the file never enters the repository).
 

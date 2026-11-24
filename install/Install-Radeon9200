@@ -1,0 +1,143 @@
+; $VER: Install-Radeon9200 0.51 (24.11.2026)
+;
+; Installs Radeon9200.chip and Prometheus.card (Picasso96, Radeon 9200 /
+; 9200 SE / 9200 PRO on a Prometheus or FireStorm/Firebird PCI bridge) and,
+; optionally, the CP microcode for hardware MPEG-2 decoding.
+;
+; The package drawer holds:
+;   Libs/Picasso96/Radeon9200.chip, Libs/Picasso96/Prometheus.card
+;   C/RadeonMicrocode
+;   Microcode/R200_cp.bin, Microcode/R200_MICROCODE_LICENSE.txt
+; Installer 43 or newer (AmigaOS 3.5/3.9 have it in SYS:Utilities).
+
+;  the package drawer: where the icon is (or the current directory, for
+;  "Installer SCRIPT Install-Radeon9200" from a Shell there)
+(set #src (expandpath (pathonly @icon)))
+(if (= #src "") (set #src (expandpath "")))
+(set #p96 "LIBS:Picasso96")
+(set #monitor "DEVS:Monitors/Prometheus")
+(set #ucode "DEVS:Radeon9200.microcode")
+
+(welcome
+  (cat "Radeon 9200 driver for Picasso96: Radeon9200.chip and "
+       "Prometheus.card, and the microcode for MPEG-2 decoding."))
+
+; ---- checks --------------------------------------------------------------
+(if (<> (exists #p96 (noreq)) 2)
+  (abort (cat #p96 " does not exist.\n\nInstall Picasso96 first.")))
+(if (<> (exists (tackon #src "Libs/Picasso96/Radeon9200.chip") (noreq)) 1)
+  (abort (cat "Radeon9200.chip is not in this package:\n"
+              (tackon #src "Libs/Picasso96") "\n\nUnpack the whole archive.")))
+(if (<> (exists (tackon #src "Libs/Picasso96/Prometheus.card") (noreq)) 1)
+  (abort (cat "Prometheus.card is not in this package:\n"
+              (tackon #src "Libs/Picasso96") "\n\nUnpack the whole archive.")))
+
+; ---- the driver ----------------------------------------------------------
+(if (AND (= (exists (tackon #p96 "Radeon9200.chip") (noreq)) 1)
+         (= (exists (tackon #p96 "Prometheus.card") (noreq)) 1))
+  (
+    (working "Keeping the installed driver as .previous")
+    (copyfiles (source (tackon #p96 "Radeon9200.chip")) (dest #p96)
+               (newname "Radeon9200.chip.previous") (nogauge))
+    (copyfiles (source (tackon #p96 "Prometheus.card")) (dest #p96)
+               (newname "Prometheus.card.previous") (nogauge))
+  )
+)
+
+(copyfiles
+  (prompt "Installing Radeon9200.chip and Prometheus.card")
+  (help @copyfiles-help)
+  (source (tackon #src "Libs/Picasso96"))
+  (dest #p96)
+  (choices "Radeon9200.chip" "Prometheus.card")
+  (nogauge)
+)
+
+; ---- the monitor ---------------------------------------------------------
+(if (= (exists #monitor (noreq)) 1)
+  (if (askbool
+        (prompt (cat "Set CP=YES in the ToolTypes of " #monitor "?\n\n"
+                     "The command processor is needed for hardware MPEG-2 "
+                     "and for 3D (MiniGL). Your other ToolTypes stay as "
+                     "they are."))
+        (help (cat "CP=YES starts the Radeon's command processor. Without "
+                   "it the driver runs 2D only.\n\n"
+                   "The driver also needs BOARDTYPE=Prometheus, "
+                   "SETTINGSFILE=SYS:Devs/Picasso96Settings and DMASIZE=2M "
+                   "(see the documentation)."))
+        (default 1))
+    (tooltype (dest #monitor) (settooltype "CP" "YES"))
+  )
+  (message (cat #monitor " was not found.\n\n"
+                "Install the Prometheus monitor (Picasso96's) and give it "
+                "the ToolTypes BOARDTYPE=Prometheus, "
+                "SETTINGSFILE=SYS:Devs/Picasso96Settings, DMASIZE=2M and "
+                "CP=YES (see the documentation)."))
+)
+
+; ---- MPEG-2 microcode ----------------------------------------------------
+(set #how
+  (askchoice
+    (prompt "Hardware MPEG-2 decoding needs a CP microcode in\n" #ucode
+            "\n\nHow should it be made?")
+    (help (cat "The microcode built into the driver cannot run the card's "
+               "MPEG-2 engine.\n\n"
+               "1. The Linux microcode (AMD's R200_cp.bin, in this package) "
+               "patched for it by RadeonMicrocode: recommended.\n\n"
+               "2. Copied from your own Mac OS X 10.4.11 (PowerPC) driver "
+               "file ATIRadeon8500 (ATIRadeon8500.kext/Contents/MacOS).\n\n"
+               "3. None: 2D and 3D work as before, MPEG-2 is decoded by "
+               "the CPU."))
+    (choices "Patch the Linux microcode (recommended)"
+             "Extract it from a Mac OS X 10.4.11 driver"
+             "No MPEG-2 microcode")
+    (default 0)))
+
+(set #tool (tackon #src "C/RadeonMicrocode"))
+(set #made 0)
+(if (= #how 0)
+  (
+    (working "Patching the Linux microcode")
+    (set #rc (run (cat "\"" #tool "\" \"" (tackon #src "Microcode/R200_cp.bin")
+                       "\" " #ucode)))
+    (if (= #rc 0) (set #made 1)
+      (message (cat "RadeonMicrocode failed (return code " #rc ").\n\n"
+                    #ucode " is unchanged.")))
+  )
+)
+(if (= #how 1)
+  (
+    (set #kext
+      (askfile
+        (prompt "Where is Mac OS X 10.4.11's ATIRadeon8500 driver file?")
+        (help (cat "On the Mac OS X 10.4.11 disk or image:\n"
+                   "System/Library/Extensions/ATIRadeon8500.kext/"
+                   "Contents/MacOS/ATIRadeon8500"))
+        (default "RAM:")))
+    (working "Extracting the microcode")
+    (set #rc (run (cat "\"" #tool "\" \"" #kext "\" " #ucode)))
+    (if (= #rc 0) (set #made 1)
+      (message (cat #kext "\nis not a Mac OS X 10.4.11 ATIRadeon8500 driver "
+                    "(return code " #rc ").\n\n"
+                    #ucode " is unchanged.")))
+  )
+)
+(if (= #how 2)
+  (if (= (exists #ucode (noreq)) 1)
+    (if (askbool
+          (prompt (cat "Delete the MPEG-2 microcode " #ucode " that is "
+                       "already installed?"))
+          (help "Without it the driver uses its built-in microcode.")
+          (default 0))
+      (delete #ucode (optional "force"))
+    )
+  )
+)
+
+(set @default-dest #p96)
+(exit
+  (cat "Radeon9200.chip and Prometheus.card are installed"
+       (if (= #made 1) (cat ", and the MPEG-2 microcode is in " #ucode) "")
+       ".\n\nReboot to use them (power the machine off and on for the "
+       "first start of a new driver).")
+)

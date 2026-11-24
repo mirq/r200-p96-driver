@@ -175,24 +175,77 @@ sync widths round to the nearest 8-pixel CRTC character clock (CEA-861 1080p60
 ### 4.3 Optional MPEG-2 microcode (DEVS:Radeon9200.microcode)
 
 The built-in R200 microcode cannot run the MPEG-2 iDCT/motion-compensation
-packet (PACKET3 0x31). Mac OS X 10.4.11's ATIRadeon8500.kext carries one that
-can; it is Apple/ATI's and is never distributed with the driver. A user who
-owns that system extracts it:
+packet (PACKET3 0x31): the CP stalls on the first macroblock. Two microcodes
+can, and `RadeonMicrocode` writes either to `DEVS:Radeon9200.microcode`:
 
 ```text
-RadeonMicrocode <ATIRadeon8500>     ; writes DEVS:Radeon9200.microcode
+RadeonMicrocode R200_cp.bin        ; linux-firmware's, patched (recommended)
+RadeonMicrocode <ATIRadeon8500>    ; Mac OS X 10.4.11's, copied out
 ```
 
-`tools/RadeonMicrocode.c` (any C compiler; `m68k-amigaos-gcc -noixemul` for the
-Amiga) finds the 2048-byte table in the kext binary
-(`ATIRadeon8500.kext/Contents/MacOS/ATIRadeon8500`) by its CRC-32. At the
-card's first CP start-up, from a process, the chip reads
-`DEVS:Radeon9200.microcode` and loads it instead of the built-in table only
-when its CRC-32 is a known iDCT microcode (`0x51034AC9`, Mac OS X 10.4.11);
-every later load (recovery) reuses that copy. It then advertises
+- **Patched Linux microcode** (CRC-32 `0xAC992B66`). The input is
+  linux-firmware's `radeon/R200_cp.bin` (CRC-32 `0xF8F7C7C3`, the table the
+  chip has built in, AMD's licence `R200_MICROCODE_LICENSE.txt` allows
+  modification), shipped with the release. The tool inserts the pair
+  `00038011/2, 04002679/2` (a write of CP register index 0x679 = MMIO
+  0x19E4) before Linux entries 51, 59, 64 and 73 of the motion-compensation
+  code, relocates everything after them (dispatch bytes, 60 branch targets,
+  3 packed address words, entries 2-3) and points the PACKET3 0x28/0x2E
+  handlers, which the chip never sends, at the "unimplemented" stub to make
+  room. That is what Mac OS X's microcode differs by, less its unused opcode
+  0x3B handler. The result is checked by its CRC before it is written.
+- **Mac OS X 10.4.11's** (CRC-32 `0x51034AC9`), from the user's own
+  `ATIRadeon8500.kext/Contents/MacOS/ATIRadeon8500`, found by its CRC-32.
+  Apple/ATI's, never distributed.
+
+`tools/RadeonMicrocode.c` builds with any C compiler (`m68k-amigaos-gcc
+-noixemul` for the Amiga; `make tools`). The Installer script offers both
+(section 4.4). At the card's first CP start-up, from a process, the chip
+reads `DEVS:Radeon9200.microcode` and loads it instead of the built-in table
+only when its CRC-32 is one of the two; every later load (recovery) reuses
+that copy. Both were compared on the reference machine: identical output for
+every r3didct macroblock type and for a field-picture stream, and the
+patched one matches libmpeg2's CPU decoding within 3 on five streams
+(docs/07 section 2.15). It then advertises
 `RADEON3D_CAP_MPEG2_IDCT` (docs/02 section 4). Any other file, a wrong size or
 no file: the built-in microcode, no capability. 2D, 3D and the indirect
 path behave the same on either microcode.
+
+### 4.4 Installer script
+
+`install/Install-Radeon9200` is an AmigaOS Installer (43+, AmigaOS 3.5/3.9
+have 44 in `SYS:Utilities`) script for the release drawer:
+
+```text
+Radeon9200/
+  Install-Radeon9200, Install-Radeon9200.info   (install/make_install_icon.py)
+  Libs/Picasso96/Radeon9200.chip, Libs/Picasso96/Prometheus.card
+  C/RadeonMicrocode
+  Microcode/R200_cp.bin, Microcode/R200_MICROCODE_LICENSE.txt
+```
+
+```mermaid
+flowchart TD
+  A[LIBS:Picasso96 exists, chip + card in the drawer] --> B{chip and card installed?}
+  B -->|both| C[copy them to .previous]
+  B -->|not both| D
+  C --> D[copy chip + card to LIBS:Picasso96]
+  D --> E{DEVS:Monitors/Prometheus?}
+  E -->|yes| F[ask: set CP=YES, other ToolTypes kept]
+  E -->|no| G[message: monitor + ToolTypes needed]
+  F --> H{MPEG-2 microcode}
+  G --> H
+  H -->|patch Linux, default| I[RadeonMicrocode R200_cp.bin]
+  H -->|Mac OS X| J[askfile, RadeonMicrocode kext]
+  H -->|none| K[ask: delete an installed one, default no]
+  I --> L[reboot message]
+  J --> L
+  K --> L
+```
+
+A failed `RadeonMicrocode` run shows its return code and leaves
+`DEVS:Radeon9200.microcode` unchanged. Started from a Shell, run it from the
+drawer: `Installer SCRIPT Install-Radeon9200`.
 
 ## 5. Recovery layers
 
