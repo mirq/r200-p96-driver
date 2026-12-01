@@ -1,3 +1,24 @@
+# Radeon9200 Prometheus integration 0.52
+
+Release 0.52 ships the matched `Radeon9200.chip` and `Prometheus.card` pair.
+The chip reports `$VER: Radeon9200.chip 3.4 (1.12.2026)` and keeps Radeon3D
+interface 20. The reference documentation is in [`docs/`](docs/README.md).
+0.51 was not published; its changes (below) are part of this release.
+
+## Highlights (0.52)
+
+- Off-screen bitmaps keep their natural pitch (`width * bytes per pixel`).
+  The chip used to pad every bitmap's pitch to 64 bytes, while Picasso96
+  reports the unpadded value as `BitMap.BytesPerRow` and as the CyberGraphX
+  `XMOD`. Programs that write through those values garbled the bitmap:
+  animations in MultiView (animation.datatype 44, IFF ANIM and GIF) unless
+  their width was a multiple of 64. Only a bitmap that has the size of one of
+  the board's modes (a screen) is padded now.
+- Consequence: an off-screen bitmap whose natural pitch is not a multiple of
+  64 is drawn by the Picasso96 software callbacks instead of the 2D engine,
+  and cannot be imported as a Radeon3D surface. Screens are unaffected. See
+  docs/03 and docs/07 section 2.16.
+
 # Radeon9200 Prometheus integration 0.51
 
 Release 0.51 ships the matched `Radeon9200.chip` and `Prometheus.card` pair.

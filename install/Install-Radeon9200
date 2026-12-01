@@ -1,4 +1,4 @@
-; $VER: Install-Radeon9200 0.51 (24.11.2026)
+; $VER: Install-Radeon9200 0.52 (1.12.2026)
 ;
 ; Installs Radeon9200.chip and Prometheus.card (Picasso96, Radeon 9200 /
 ; 9200 SE / 9200 PRO on a Prometheus or FireStorm/Firebird PCI bridge) and,
