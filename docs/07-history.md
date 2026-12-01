@@ -342,6 +342,35 @@ silent reset during a `RadeonMicrocode` run with a wrong file; neither
 reproduced on repetition (the same class of 68k failure was seen before this
 change, with Apple's microcode).
 
+### 2.16 Natural pitch for off-screen bitmaps (2026-12-01, not released)
+
+On the reference machine animations shown through animation.datatype 44.18
+(MultiView; IFF ANIM through the stock anim.datatype as well as GIF) were
+garbled unless their width was a multiple of 64. Cause: the chip padded
+every bitmap's pitch to 64 bytes, while P96 (rtg.library 43.787,
+emulation.library 41.570) reports `width * bytes per pixel` in
+`BitMap.BytesPerRow` and as `CYBRMATTR_XMOD`; only `LockBitMapTagList`
+(`LBMI_BYTESPERROW`) gave the real pitch. An 80 pixel wide CLUT friend bitmap
+had 80 / 80 / 128, a 160 wide one 160 / 160 / 192. A program writing through
+the first two reproduces the garbling exactly.
+
+Experiment builds that encoded the `CalculateBytesPerRow` arguments into the
+pitch of small bitmaps showed that P96 passes a non-NULL, private `ModeInfo`
+for every bitmap: for off-screen bitmaps only its width and height are set
+(the rest differs from call to call), and for a screen it is not one of the
+`ResolutionsList` entries nor `bi->ModeInfo`. `mode == NULL` and pointer
+identity therefore cannot tell a screen from an off-screen bitmap; the size
+can. The chip now pads only bitmaps that have the size of a mode
+(`IsDisplaySize`, docs/03).
+
+Validation (chip `D1EE918A`, section 5): friend bitmaps 64, 80, 100 and 160
+wide report equal `BytesPerRow`, `XMOD` and lock pitch and are drawn
+correctly after a write through `XMOD`; an 800x600 CLUT screen keeps pitch
+832 and shows straight vertical bars on the monitor; 80 and 160 wide
+animated GIFs play correctly in MultiView. Not run: p96screen, p2ctest,
+the Radeon3D probes, a screen larger than its mode (autoscroll), any speed
+comparison of the software path the unpadded bitmaps now take.
+
 ## 3. Parked and rejected work
 
 ### 3.1 Interface-19 fence coalescing (parked)
@@ -452,6 +481,7 @@ From the measured attribution (see
 | 2026-10-25 | chip + card (planar, deployed) | 58,180 / 7,860 | `0FD8700C` / `A4A97FE1` | `BlitPlanar2Chunky`/`BlitPlanar2Direct` host-data passes (`PLANAR` ToolType) and the aperture read-ahead line drop in `SynchronizeEngine`. Card built from the committed card source plus the `PLANAR` feature bit (bit 5); the owner's uncommitted vblank-interrupt card changes are not in it. Bridge reboot clean, RTG present; `p2ctest` 24-bit 164/164, 640x480 8-bit and 16-bit 328/328, `p2ctest z` 0 bad in all eight variants. `.previous` still holds the pre-planar pair `44A246CD` / `50186050`. |
 | 2026-10-25 | chip + card (release 0.50, deployed) | 57,736 / 7,860 | `D5A5887D` / `B0C45479` | Release 0.50 (tag `v0.50`, lib 3.2): the planar/aperture commit above with the version bump, built from the clean tree (no vblank-interrupt hunks). Bridge reboot clean, RTG present, no recovery notes; gate on the reference machine: p96screen 8/16/32/8 `test` all PASS with exact readback, p2ctest 492/492 (24-bit front screen, 640x480 8-bit and 16-bit). `.previous` still holds the pre-planar pair `44A246CD` / `50186050`. The CI card CRC differs (build time embedded). |
 | 2026-11-24 | chip (0.51 candidate) + RadeonMicrocode + Install-Radeon9200 | 58,128 / 17,204 / 5,989 | `4ADB1BAE` / `EAC4007F` / `B2C7A2F7` | patched Linux microcode accepted (`0xAC992B66`, section 2.15), lib 3.3 dated 24.11.2026; local build, card unchanged (7.602 from the machine for the Installer test). Deployed through the LibsRT assign. |
+| 2026-12-01 | chip (natural off-screen pitch, deployed) | 58,252 | `D1EE918A` | section 2.16: commit `59a44f4` (branch `mpeg2-microcode`) plus the uncommitted `src/radeon_mode.c` change; local build with GCC 6.5.0b from `~/amiga/toolchains`, Prometheus submodule at `93e8eb4`. Installed as the active chip over the 2026-11-18 chip (57,736 bytes, the size of release 0.50; CRC not taken); card unchanged (7,860). `.previous` holds that 2026-11-18 pair. Warm reboots through the tfdbgd agent, RTG Workbench present afterwards. |
 | 2026-11-23 | chip (0.51 candidate) | 58,116 | `AF6D4E86` | DEVS:Radeon9200.microcode loading + `RADEON3D_CAP_MPEG2_IDCT` (section 2.14), lib 3.3; local build (Prometheus headers from the evergreen tree), card not rebuilt (unchanged; the release card comes from CI). Deployed through a LIBS: assign, not installed as active. |
 | 2026-10-20 | chip + card 0.41 (unchanged) + MiniGL consumer | 54,080 / 7,796 | `D6C49D32` / `31D230C4` | MiniGL consumer migrated (`4de79cd`/`fe7b41c`): warpelf `C07A8319`, DLL `16CB8018`, host `0010B189`, minigl.library `1680AD09`, precalc `1F3401F7`, under `DH2:p41`; `LIBS:minigl.library.pre41` kept. One warm (bridge) reboot, `InitPPC` once, `MGLPPC_NOALTIVEC=1`, `MGLPPC_HOSTPRI=-1`: gears FS 640x480x16 3 buffers nosync 600 frames 189.873 / 191.082 / 193.548 (median 191.082), error=0, 2031/511620/600 every run. Closes the "not yet run" item above (section 2.12). |
 

@@ -90,7 +90,7 @@ record path; historical fixes remain recorded in
 
 | Symptom | Likely cause |
 |---|---|
-| Drawing correct but very slow | The operation fell back to the P96 software callback. Reasons: off-board/Fast-RAM surface, pitch not 64-byte aligned or > 16320, coordinates > 8191, unsupported pattern/template mode, unrepresentable format. DEBUG stats record per-callback hardware/software counts and rejection reasons |
+| Drawing correct but very slow | The operation fell back to the P96 software callback. Reasons: off-board/Fast-RAM surface, pitch not 64-byte aligned (any off-screen bitmap that is not the size of a mode and whose `width * bytes per pixel` is not a multiple of 64; docs/03) or > 16320, coordinates > 8191, unsupported pattern/template mode, unrepresentable format. DEBUG stats record per-callback hardware/software counts and rejection reasons |
 | Text much slower than expected | `HWTEXT=NO`, or the workload is single characters (software wins there), or the CP transition drain is being paid per call |
 | Machine wedges after enabling `TEXTSTAGE=YES` | Known broken experiment. Cold power cycle, then boot with `TEXTSTAGE=NO` |
 | Engine wedged by 2D work, subsequent draws blank | Bounded waits should detect and recover; check DEBUG `RecoveryCalls/Success/Failure`, `LastWaitStatus/Kind/Pending`, `FinalAccelState`. Failed recovery leaves acceleration unsafe (software fallback) |

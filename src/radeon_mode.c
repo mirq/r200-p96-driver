@@ -222,7 +222,31 @@ static BOOL FormatMatchesDepth(RGBFTYPE format, UBYTE depth)
     }
 }
 
-static BOOL CalculatePitch(UWORD width, RGBFTYPE format,
+/* Whether a bitmap has the size of one of the board's modes. */
+static BOOL IsDisplaySize(struct BoardInfo *bi, UWORD width, UWORD height)
+{
+    struct LibResolution *resolution;
+
+    for (resolution = (struct LibResolution *)bi->ResolutionsList.mlh_Head;
+         resolution && resolution->Node.ln_Succ;
+         resolution = (struct LibResolution *)resolution->Node.ln_Succ)
+        if (resolution->Width == width && resolution->Height == height)
+            return TRUE;
+    return FALSE;
+}
+
+/*
+ * The 2D engine wants a pitch of whole 64 byte units, and bitmaps of a
+ * mode's size get one. Any other bitmap keeps the natural pitch: P96 reports
+ * width * bytes per pixel as its BytesPerRow and XMOD whatever is returned
+ * here, and programs that write through those (animation.datatype 44)
+ * garble a padded bitmap. P96 passes a private ModeInfo for every bitmap,
+ * so the size is all that tells them apart; RadeonSetPanning() decides the
+ * same way. A bitmap with a natural pitch that is not a multiple of 64 is
+ * drawn by the P96 software callbacks.
+ */
+static BOOL CalculatePitch(struct BoardInfo *bi, UWORD width, UWORD height,
+                           RGBFTYPE format,
                            ULONG *bytesPerRow, ULONG *crtcPitch)
 {
     ULONG bytesPerPixel;
@@ -234,6 +258,9 @@ static BOOL CalculatePitch(UWORD width, RGBFTYPE format,
         return FALSE;
 
     pitch = ((ULONG)width * bytesPerPixel + 63UL) & ~63UL;
+    /* The CRTC pitch counts 8 pixels: keep the padding where that fails. */
+    if (!(width & 7U) && !IsDisplaySize(bi, width, height))
+        pitch = (ULONG)width * bytesPerPixel;
     pixels = pitch / bytesPerPixel;
     if (!pitch || pitch > 65535UL || (pixels & 7UL))
         return FALSE;
@@ -785,11 +812,10 @@ static void RadeonSetPanning(__REGA0(struct BoardInfo *bi),
     unsigned long long offset;
     unsigned long long last;
 
-    (void)height;
     if (!data || !data->ModeValid || !bi->ModeInfo ||
         !FormatMatchesDepth(format, bi->ModeInfo->Depth) ||
         !GetFormatInfo(format, &bytesPerPixel, NULL) ||
-        !CalculatePitch(width, format, &pitch, &crtcPitch) ||
+        !CalculatePitch(bi, width, height, format, &pitch, &crtcPitch) ||
         xOffset < 0 || yOffset < 0 || !memory)
         return;
 
@@ -839,10 +865,8 @@ static UWORD RadeonCalculateBytesPerRow(__REGA0(struct BoardInfo *bi),
 {
     ULONG pitch;
 
-    (void)bi;
-    (void)height;
     (void)mode;
-    if (!CalculatePitch(width, format, &pitch, NULL))
+    if (!CalculatePitch(bi, width, height, format, &pitch, NULL))
         return 0;
     return (UWORD)pitch;
 }

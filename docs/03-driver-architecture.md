@@ -426,6 +426,16 @@ Supported hardware work:
   on-board ranges.
 - Formats: CLUT8, `RGBFB_R5G6B5PC`, `RGBFB_B8G8R8A8`. Pitch must be 64-byte
   aligned, <= `ACCEL_MAX_PITCH` (16320), coordinates <= 8191.
+- `CalculateBytesPerRow` pads the pitch to 64 bytes only for a bitmap that
+  has the size of one of the board's modes (a screen). Any other bitmap gets
+  the natural pitch, `width * bytes per pixel`, because P96 reports that as
+  `BytesPerRow` and as the CyberGraphX `XMOD` whatever the chip returns, and
+  programs that write through those values garbled padded bitmaps
+  (animation.datatype 44; history section 2.16). P96 passes a private
+  `ModeInfo` for every bitmap, so the size is the only way to tell them apart;
+  `SetPanning` decides the same way. An off-screen bitmap whose natural pitch
+  is not a multiple of 64 is drawn by the P96 software callbacks and cannot be
+  imported as a Radeon3D surface.
 - `BlitPlanar2Chunky` / `BlitPlanar2Direct` (minterm `$C` only; the source
   planes live in Amiga memory, the destination is on-board). Each selected
   plane is streamed through `HOST_DATA0` as a `MONO_FG_BG` expand, the same
